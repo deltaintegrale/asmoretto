@@ -1,0 +1,33 @@
+[package]
+name = "asmoretto"
+version = "1.6.2"
+edition = "2021"
+description = "Player for the Android app that Asmoretto makes from a game folder"
+license = "GPL-3.0-only"
+publish = false
+default-run = "asmoretto"
+
+[lib]
+name = "player"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "asmoretto"
+path = "src/main.rs"
+
+[dependencies]
+macroquad = { version = "0.4", default-features = false }
+serde_json = { version = "1", features = ["preserve_order"] }
+miniz_oxide = "0.8"
+ab_glyph = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = ["Win32_Foundation", "Win32_Media_Audio", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Threading", "Win32_System_Variant", "Win32_UI_WindowsAndMessaging"] }
+
+[profile.dev]
+opt-level = 2
+debug = false
+[profile.release]
+opt-level = 3
+panic = "abort"
+strip = true

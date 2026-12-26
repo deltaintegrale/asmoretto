@@ -1,0 +1,22 @@
+[package]
+name = "asmoretto-launcher"
+version = "1.6.2"
+edition = "2021"
+description = "The window of Asmoretto.exe"
+license = "GPL-3.0-only"
+publish = false
+
+[[bin]]
+name = "asmoretto-launcher"
+path = "src/main.rs"
+
+[dependencies]
+miniz_oxide = "0.8"
+windows = { version = "0.58", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_System_Com", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_UI_Controls", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
