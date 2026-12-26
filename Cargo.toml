@@ -1,6 +1,6 @@
 [package]
 name = "asmoretto"
-version = "1.6.2"
+version = "1.6.3"
 edition = "2021"
 description = "Player for the Android app that Asmoretto makes from a game folder"
 license = "GPL-3.0-only"

@@ -63,7 +63,9 @@ fn run(tmp: &Path, folder: &str, stop: &AtomicBool, input: &Mutex<Option<ChildSt
     if let Some(o) = c.stdout.take() {
         for l in BufReader::new(o).split(b'\n').map_while(Result::ok) {
             let l = String::from_utf8_lossy(&l).trim_end().to_string();
-            if let Some(p) = l.strip_prefix("@ ") { if let Ok(p) = p.trim().parse::<usize>() { tell(News::Far(8 + p * 92 / 100)) } }
+            // everything after "STOPPED: " belongs to the message, which can have several lines
+            if !why.is_empty() { if !l.trim().is_empty() { why.push('\n'); why += l.trim() } }
+            else if let Some(p) = l.strip_prefix("@ ") { if let Ok(p) = p.trim().parse::<usize>() { tell(News::Far(8 + p * 92 / 100)) } }
             else if let Some(e) = l.strip_prefix("STOPPED: ") { why = e.to_string() }
             else if l.len() > 5 && l.as_bytes()[1] == b'/' && l.as_bytes()[0].is_ascii_digit() { tell(News::Step(l[3..].trim().to_string())) }
             else if !l.trim().is_empty() { tell(News::Line(l.trim().to_string())) }

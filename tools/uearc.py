@@ -136,17 +136,28 @@ class Pak:
             self.f.seek(o); out += oodle(self.f.read(c), min(bs, us - len(out)))
         return bytes(out)
 
-def locate(folder):
-    """Finds the game's archives and program inside any folder; returns the program's path or None."""
-    global PAKS, NAME
-    exes = []
+def copies(folder):
+    """Searches the whole folder. Returns the project name, the archive folders and the programs of every copy of the game."""
+    name, paks, exes = "", [], []
+    known = lambda f, end: f.lower().endswith(end) and hashlib.sha256(f[:-len(end)].lower().encode()).hexdigest() == KNOWN
     for root, _, files in os.walk(folder):
         for f in files:
-            n = f[:-len("-windows.utoc")] if f.lower().endswith("-windows.utoc") else ""
-            if n and hashlib.sha256(n.lower().encode()).hexdigest() == KNOWN: PAKS, NAME = root, n.upper()
-            if f.lower().endswith("-win64-shipping.exe"): exes.append(os.path.join(root, f))
-    exe = next((e for e in exes if NAME and os.path.basename(e).lower().startswith(NAME.lower())), None)
-    return exe if PAKS else None
+            if known(f, "-windows.utoc"): name = f[:-len("-windows.utoc")].upper(); paks.append(root)
+            elif known(f, "-win64-shipping.exe"): exes.append(os.path.join(root, f))
+    return name, paks, exes
+
+def locate(folder):
+    """Finds the game's archives and program inside any folder; returns the program's path or None. Stops if there are several copies."""
+    global PAKS, NAME
+    name, paks, exes = copies(folder)
+    if not paks: return None
+    if len(paks) > 1 or len(exes) > 1:
+        # <copy>/Content/Paks and <copy>/Binaries/Win64 belong to the same copy
+        base = lambda d, *end: os.path.dirname(os.path.dirname(d)) if d.lower().split(os.sep)[-2:] == list(end) else d
+        found = {base(d, "content", "paks") for d in paks} | {base(os.path.dirname(e), "binaries", "win64") for e in exes}
+        raise SystemExit("\n".join(["Several copies of the game were found. Choose the folder of only one:", *sorted(found)]))
+    PAKS, NAME = paks[0], name
+    return exes[0] if exes else None
 
 def main_io(): return IoStore(os.path.join(PAKS, NAME + "-Windows"))
 def global_io(): return IoStore(os.path.join(PAKS, "global"))

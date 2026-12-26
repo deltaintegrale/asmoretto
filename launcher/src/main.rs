@@ -32,7 +32,7 @@ fn ui<T>(f: impl FnOnce(&mut Ui) -> T) -> T { UI.with(|u| f(&mut u.borrow_mut())
 
 fn say(h: HWND, s: &str) { unsafe { let _ = SetWindowTextW(h, &HSTRING::from(s)); } }
 fn read(h: HWND) -> String { unsafe { let mut b = vec![0u16; GetWindowTextLengthW(h) as usize + 1]; let n = GetWindowTextW(h, &mut b) as usize; String::from_utf16_lossy(&b[..n]) } }
-fn log(s: &str) { let h = ui(|u| u.log); unsafe { let n = GetWindowTextLengthW(h) as usize; SendMessageW(h, EM_SETSEL, WPARAM(n), LPARAM(n as isize)); let t = HSTRING::from(format!("{s}\r\n")); SendMessageW(h, EM_REPLACESEL, WPARAM(0), LPARAM(t.as_ptr() as isize)); } }
+fn log(s: &str) { let h = ui(|u| u.log); unsafe { let n = GetWindowTextLengthW(h) as usize; SendMessageW(h, EM_SETSEL, WPARAM(n), LPARAM(n as isize)); let t = HSTRING::from(format!("{}\r\n", s.replace('\n', "\r\n"))); SendMessageW(h, EM_REPLACESEL, WPARAM(0), LPARAM(t.as_ptr() as isize)); } }
 fn tell(text: &str, icon: MESSAGEBOX_STYLE) -> MESSAGEBOX_RESULT { let w = ui(|u| u.win); unsafe { MessageBoxW(w, &HSTRING::from(text), w!("Asmoretto"), icon) } }
 
 fn main() {

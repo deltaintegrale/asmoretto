@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.6.3
+
+- Stops with a clear message when the chosen folder contains several copies of the game. Before, files of different copies could be mixed.
+- Added `CONTRIBUTING.md`.
+
 ## 1.6.2
 
 - Clearer comments in the code. No change in the app.
