@@ -49,10 +49,16 @@ The APK is different for everybody, because it is signed with your own key. Its 
 
 Names in the code that begin with `T_`, `CS_`, `WB_` and the like are the names the player looks its content up by. Some are replaced by neutral words when the content is packed.
 
-## License
-
-[GPL-3.0-only](../LICENSE). The libraries it uses are listed in [THIRD_PARTY.md](../THIRD_PARTY.md). The license covers this project's code only, not the game.
+## Contact
+For bugs and questions, open an issue. 
+For private matters, or if you are the developers of the game: deltaintegrale.pardon915@passfwd.com
 
 ## Note
 
-This project is a personal experiment, made with Claude. It is not a polished product, and it may break or be abandoned at any time. It is not supported by the makers of the game, and if you're the devs and want me to stop, let me know. *If an official Android version of the game is released, this project will be discontinued.*
+This project is a personal experiment, made with Claude. It is not a polished product, and it may break or be abandoned at any time. It is not supported by the makers of the game, and if you're the devs and want me to stop, let me know.
+
+*If an official Android version of the game is released, this project will be discontinued.*
+
+## License
+
+[GPL-3.0-only](../LICENSE). The libraries it uses are listed in [THIRD_PARTY.md](../THIRD_PARTY.md). The license covers this project's code only, not the game.
