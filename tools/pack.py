@@ -220,11 +220,18 @@ class Packer:
         self.say(f"   {len(ms)} 3D objects, {sum(len(x['items']) for x in lv.values())} things placed in {len(lv)} parts of the bar")
 
     def media(self):
-        pak = uearc.main_pak(); nm = 0; films = {}
+        pak = uearc.main_pak(); nm = 0; films = {}; other = {}
+        # some films are referred to by a name that differs from the name of their file
+        for n in self.w.where:
+            if "/Movie/" not in n: continue
+            c, k, e = self.cls(n); b = n.split("/")[-1]
+            if c != "FileMediaSource" or b.endswith("_"): continue
+            f = os.path.splitext(str(self.w.export(k, e)[0].get("FilePath") or "").split("/")[-1])[0]
+            if f and f != b: other[f] = b
         for f in pak.files:
             if not f.startswith(uearc.NAME): continue
             b, x = os.path.splitext(f.split("/")[-1])
-            if x == ".mp4": z = pak.get(f); films[b] = film_seconds(z); self.write(f"mov/{b}.mp4", z); self.used.append((f, "film")); nm += 1
+            if x == ".mp4": b = other.get(b, b); z = pak.get(f); films[b] = film_seconds(z); self.write(f"mov/{b}.mp4", z); self.used.append((f, "film")); nm += 1
             elif x == ".ufont": z = pak.get(f); self.write(f"font/{b}.ttf", z[4:4 + int.from_bytes(z[:4], "little")] if z[4:8] in (b"\0\1\0\0", b"OTTO", b"true") else z); self.used.append((f, "font"))
         with open(os.path.join(self.out, "names.json"), "w") as f: json.dump(self.names.to, f)
         self.write("films.json", json.dumps(films).encode()); self.say(f"   {nm} films")
