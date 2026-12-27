@@ -411,3 +411,54 @@ pub fn effect(name: &str, src: &str, uniforms: &[(&str, UniformType)], textures:
 /// Scales a w x h image to cover the area, cropping the excess.
 pub fn cover(w: f32, h: f32, a: Rect) -> Rect { let k = (a.w / w).max(a.h / h); Rect::new(a.x + (a.w - w * k) / 2.0, a.y + (a.h - h * k) / 2.0, w * k, h * k) }
 pub fn contain(w: f32, h: f32, a: Rect) -> Rect { let k = (a.w / w).min(a.h / h); Rect::new(a.x + (a.w - w * k) / 2.0, a.y + (a.h - h * k) / 2.0, w * k, h * k) }
+/// A card (225 x 400) that burns from its edge inwards; `k` goes from 0 to 1, then only the last flames and embers are left.
+pub fn burn(card: &str, c: Vec2, turn: f32, k: f32, time: f32, seed: f32) {
+    let (Some(t), Some(n)) = (tex(card), tex("T_FireNoise")) else { return };
+    // colours, widths and noise sizes are the values of the game's own burn materials
+    const SRC: &str = "#version 100
+precision highp float; varying vec2 uv; varying vec4 color; uniform sampler2D Texture; uniform sampler2D Noise; uniform vec4 A;
+float n(vec2 p){ return texture2D(Noise, fract(p)).r; }
+vec2 onto(vec2 q){ return (q - 0.5) * vec2(337.5 / 225.0, 560.0 / 400.0) + 0.5; }
+// when each point catches fire: first near the border, with an uneven front
+float when(vec2 c){ vec2 b = min(c, 1.0 - c) * vec2(0.5625, 1.0); float e = clamp(min(b.x, b.y) * 3.5, 0.0, 1.0); return clamp(e * 0.55 + n(c * vec2(0.5625, 1.0) * 0.68 + A.z) * 0.75 - 0.12, 0.0, 1.0); }
+float inside(vec2 c){ vec2 a = step(vec2(0.0), c) * step(c, vec2(1.0)); return a.x * a.y; }
+void main(){
+  vec2 c = onto(uv); float D = A.x * 1.12; vec3 col = vec3(0.0); float al = 0.0;
+  float in0 = inside(c);
+  if (in0 > 0.5) {
+    vec4 t = texture2D(Texture, c); float d = when(c) - D;
+    float ash = 1.0 - smoothstep(0.0, 0.075, d); float heat = 1.0 - smoothstep(0.0, 0.45, d); float glow = 1.0 - smoothstep(0.0, 0.05, d);
+    float on = step(0.001, A.x);
+    vec3 b = t.rgb + vec3(0.45, 0.09, 0.02) * heat * 0.4 * on;
+    b = mix(b, vec3(0.02, 0.008, 0.004), ash * on);
+    b += mix(vec3(0.9, 0.16, 0.015), vec3(0.95, 0.45, 0.12), glow) * glow * 3.0 * on;
+    al = t.a * step(0.0, d); col = b * al;
+  }
+  // flames: they rise from the burning edge below this point
+  float f = 0.0;
+  for (int i = 0; i < 14; i++) {
+    float h = float(i) / 14.0 * 0.22;
+    float sway = (n(vec2(uv.x * 1.6 + A.z, uv.y * 0.9 + A.y * 1.3)) - 0.5) * h * 0.9;
+    vec2 q = onto(uv + vec2(sway, h)); float d = when(q) - D;
+    f += inside(q) * exp(-d * d / (2.0 * 0.07 * 0.07)) * (1.0 - h / 0.22);
+  }
+  float tongue = n(vec2(uv.x * 1.55 + A.z, uv.y * 0.72 + A.y * 1.6)) * 0.65 + n(vec2(uv.x * 4.5, uv.y * 2.5 + A.y * 2.6)) * 0.35;
+  f = f / 14.0 * 6.0 * smoothstep(0.18, 0.72, tongue) * A.w;
+  vec3 fire = vec3(0.9, 0.16, 0.015) * f * 1.6 + vec3(0.95, 0.45, 0.12) * f * f * 1.6 + vec3(1.0, 0.9, 0.6) * max(f - 0.9, 0.0);
+  float fa = clamp(f * 0.35, 0.0, 0.7);
+  col = col * (1.0 - fa) + fire; al = al * (1.0 - fa) + fa;
+  // embers
+  for (int i = 0; i < 9; i++) {
+    float j = float(i); vec2 s = fract(vec2(j * 0.381 + A.z, j * 0.618 + A.z * 1.7)); float life = fract(A.y * 1.35 + s.y);
+    vec2 p = vec2(0.2 + 0.6 * s.x + sin(A.y * 5.0 + j) * 0.02, 0.8 - 0.35 * s.y - life * 0.45);
+    float r = length((uv - p) * vec2(337.5, 560.0)); col += vec3(1.0, 0.5, 0.15) * exp(-r * r / 5.0) * (1.0 - life) * 2.0 * A.w;
+  }
+  al = clamp(max(al, max(col.r, max(col.g, col.b))), 0.0, 1.0); gl_FragColor = vec4(col / max(al, 0.001), al);
+}";
+    let Some(m) = effect("burn", SRC, &[("A", UniformType::Float4)], &["Noise"]) else { return };
+    let fade = ((k * 6.0).min(1.0)) * (1.0 - ((k - 0.95) / 0.75).clamp(0.0, 1.0));
+    m.set_uniform("A", vec4(k.clamp(0.0, 1.0), time, seed.fract(), fade)); m.set_texture("Noise", n);
+    gl_use_material(&m);
+    draw_texture_ex(&t, c.x - 168.75, c.y - 280.0, WHITE, DrawTextureParams { dest_size: Some(vec2(337.5, 560.0)), rotation: turn, ..Default::default() });
+    gl_use_default_material();
+}

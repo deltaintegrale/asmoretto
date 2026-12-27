@@ -384,6 +384,21 @@ pub fn card_spot(n: usize, i: usize, d: Rect) -> (Vec2, f32) {
     (vec2(d.w / 2.0 - 60.0 + o * gap, d.h - 335.0 + o * o * 7.0), o * 0.035)
 }
 fn put_card(name: &str, c: Vec2, r: f32, k: f32, col: Color) { if let Some(t) = gfx::tex(name) { draw_texture_ex(&t, c.x - 112.5 * k, c.y - 200.0 * k, col, DrawTextureParams { dest_size: Some(vec2(225.0 * k, 400.0 * k)), rotation: r, ..Default::default() }) } }
+/// Seconds a discarded card takes to burn, and seconds the last flames stay after it.
+const BURN: f32 = 0.55;
+const BURN_REST: f32 = 0.4;
+/// The hand while the card `at` burns, `s` seconds after the start.
+fn draw_hand_burning(g: &G, d: Rect, at: usize, s: f32) {
+    let n = g.s.hand.len();
+    for i in (0..n).filter(|i| *i != at) {
+        let (id, st) = g.s.hand[i];
+        let (c, r) = card_spot(n, i, d);
+        put_card(&if st == -2 { "T_CARD_I_99_Background".into() } else { face_of(g, id, level_of(g, id).unwrap_or(g.s.rank(id) as usize)) }, c, r, 1.0, WHITE);
+    }
+    let (id, _) = g.s.hand[at];
+    let (c, r) = card_spot(n, at, d);
+    gfx::burn(&face_of(g, id, level_of(g, id).unwrap_or(g.s.rank(id) as usize)), c - vec2(0.0, 50.0), r, s / BURN, s, at as f32 * 0.37 + n as f32 * 0.13);
+}
 /// Draws the hand of cards along the bottom of the screen; returns the card under `p`.
 pub fn draw_hand(g: &G, t: Option<&Turn>, d: Rect, sel: Option<usize>, p: Vec2, rise: f32) -> Option<usize> {
     let n = g.s.hand.len();
@@ -818,7 +833,17 @@ async fn discard(g: &mut G) {
         g.paint(&mut |g, d| { let p = g.input.p; draw_rectangle(0.0, 0.0, d.w, d.h, Color::new(0.0, 0.0, 0.0, 0.45)); m.draw(d, p); hit = draw_hand(g, None, d, sel, p.pos, 0.0); if sel.is_some() { bt.draw(Rect::new(d.w / 2.0 - 235.0, d.h / 2.0 - 160.0, 470.0, 82.0), p) } }).await;
         if menus::poll(g).await { continue }
         if b.clicked("NavButton") && sel.is_some() || is_key_pressed(KeyCode::Enter) && sel.is_some() {
-            let i = sel.take().unwrap(); g.s.hand.remove(i); g.se("KnackCard_Lost"); g.coins(20); g.se("GainCoins");
+            let i = sel.take().unwrap();
+            g.se("KnackCard_Lost");
+            // the card burns in its place, then the others close the gap
+            let mut s = 0.0;
+            while s < BURN + BURN_REST && !over(g) {
+                let m = &mut w;
+                g.framed = true;
+                g.paint(&mut |g, d| { draw_rectangle(0.0, 0.0, d.w, d.h, Color::new(0.0, 0.0, 0.0, 0.45)); m.draw(d, Pointer::default()); draw_hand_burning(g, d, i, s) }).await;
+                s += g.dt;
+            }
+            g.s.hand.remove(i); g.coins(20); g.se("GainCoins");
         } else if g.input.p.released { if let Some(h) = hit { if g.s.hand[h].0 < 100 { sel = Some(h); g.se("FocusButton"); } else { g.se("KnackCardError"); } } }
         else if is_key_pressed(KeyCode::Right) { sel = Some(sel.map(|x| (x + 1) % g.s.hand.len()).unwrap_or(0)) }
     }
