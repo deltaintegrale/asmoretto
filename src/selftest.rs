@@ -12,7 +12,7 @@ pub struct Notes {
     walk: Option<Vec2>, next: f64, up: Option<Vec2>, played: i32, stop_turn: i32, calls: u32, aims: i32, pub mark: Option<Vec2>, pub trace: bool, last: String, goal: Option<usize>, since: f64, looks: u32, stuck: (Vec3, f64), pub limit: f64,
 }
 const PREFER: [&str; 16] = ["OkButton", "YesButton", "DecideButton", "pick0", "pick1", "NavButtonRight", "Button_NewGame", "SkipButton", "BackButton", "NavButton", "OpenButton", "NextPageButton", "Button_Continue", "Button_Exit", "TitleButton", "NoButton"];
-const NEVER: [&str; 6] = ["GameMenuOpenButton", "HelpButton", "HandCheckButton", "Button_Guide", "StatusCheckButton", "WB_Guide_Button"];
+const NEVER: [&str; 7] = ["GameMenuOpenButton", "HelpButton", "HandCheckButton", "Button_Guide", "StatusCheckButton", "WB_MainGame_StatusCheckButton", "WB_Guide_Button"];
 
 /// Replaces the real input with the automatic player's input.
 pub fn drive(g: &mut G) {

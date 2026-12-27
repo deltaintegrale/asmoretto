@@ -155,7 +155,7 @@ async fn play(o: Opt, test: bool) {
             "new" => { g.mode = Mode::Duel; g.fresh = true }
             "title" => {}
             "notice" => { menus::notice(&mut g).await; exit(0) }
-            "continue" => { g.s = save::Save::load(); g.resumed = g.s.stage == "search"; g.mode = if g.resumed { Mode::Search } else { Mode::Duel } }
+            "continue" => { g.s = save::Save::load().resume(); g.resumed = g.s.stage == "search"; g.mode = if g.resumed { Mode::Search } else { Mode::Duel } }
             n => { duel::scene(&mut g); g.black.go(0.0, 0.0); let n = n.to_string(); if n.starts_with("ui-") { g.s.xp = 45; g.s.hand = vec![(1, 0), (2, 0), (3, 0)]; g.s.souls = vec!["DA_Soul_Ice".into()]; g.s.got = ["DA_Soul_Unique_Wrath01", "DA_Soul_Unique_Gluttony01", "DA_Soul_Common_Rejection01", "DA_Soul_Unique_Pride01", "DA_Soul_Unique_Charity01"].map(String::from).to_vec(); g.board.go(0.0, 0.0); menus::show_one(&mut g, &n[3..]).await; exit(0) } g.s.xp = 45; g.mode = Mode::Duel; g.run(&n).await; if !g.quit && !g.changed { println!("scene over"); exit(0) } }
         }
     }

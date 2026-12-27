@@ -21,7 +21,12 @@ const WALK: f32 = 280.0;
 pub const STEP: f32 = WALK * 60.0 / 118.0;
 const RABBIT: &str = "~rabbit~";
 const REACH: f32 = 190.0;
-const HIDDEN: [&str; 9] = ["CounterShelf", "FamWallet", "Gramophone", "GramophoneBox", "WallMirror", "PaintingRight", "PaintingLeft", "Armor", "ToiletMirror"];
+/// Places where the drawn souls can hide. The special ones have their own places (`FixedSpotCandidates`).
+const HIDDEN: [&str; 4] = ["PaintingLeft", "PaintingRight", "Gramophone", "Armor"];
+/// Souls drawn after a win, besides the special ones.
+const DRAWN: usize = 3;
+/// Radius of the player next to a person.
+const GIRTH: f32 = 34.0;
 
 pub fn warp(g: &mut G, p: &str) {
     let (at, yaw) = match p { "Lose" => (vec3(-1411.0, -633.0, -500.0), 150.0), "OP_EnterBar" => (vec3(540.0, 18.0, 94.0), 180.0), "OP_DoorInSide" => (vec3(610.0, -66.0, 94.0), 180.0), "OP_DoorOutSide" => (vec3(690.0, -150.0, 94.0), 180.0), _ => (vec3(0.0, 0.0, 94.0), -90.0) };
@@ -73,13 +78,19 @@ fn can_appear(g: &G, n: &str, win: bool) -> bool {
 fn hide_souls(g: &G, win: bool) -> Vec<String> {
     let all: Vec<String> = g.db["assets"].as_object().into_iter().flatten().filter(|(k, _)| k.starts_with("DA_Soul_")).map(|(k, _)| k.clone()).filter(|k| can_appear(g, k, win)).collect();
     let mut out = vec![];
-    let mut free: Vec<&str> = if win { HIDDEN[..8].to_vec() } else { vec!["ToiletMirror"] };
     let mut have: Vec<String> = vec![];
-    for n in &all { if g.asset(n)["bGuaranteedWhenAvailable"] == true && !free.is_empty() && (win || out.is_empty()) { let at = g.asset(n)["FixedSpotCandidates"][0].as_str().unwrap_or("").to_string(); if free.contains(&at.as_str()) { free.retain(|f| *f != at); out.push(format!("{at}={n}")); have.push(n.clone()) } } }
-    let count = if win { 3 } else { 1 };
+    let taken = |out: &Vec<String>, at: &str| out.iter().any(|o| o.split('=').next() == Some(at));
+    for n in &all {
+        if g.asset(n)["bGuaranteedWhenAvailable"] != true { continue }
+        let at: Vec<String> = g.asset(n)["FixedSpotCandidates"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).filter(|x| !taken(&out, x)).map(|x| x.to_string()).collect();
+        if !at.is_empty() { out.push(format!("{}={n}", at[rand::gen_range(0, at.len())])); have.push(n.clone()) }
+    }
+    if !win { return out }
+    let mut free: Vec<&str> = HIDDEN.iter().copied().filter(|h| !taken(&out, h)).collect();
+    let count = out.len() + DRAWN;
     let uniq: Vec<&String> = all.iter().filter(|n| g.asset(n)["Category"] == "Unique" && g.asset(n)["AppearOn"] != "Lose").collect();
     let comm: Vec<&String> = all.iter().filter(|n| g.asset(n)["Category"].is_null()).collect();
-    let mut plain = |g: &G, have: &Vec<String>| -> Option<String> {
+    let plain = |g: &G, have: &Vec<String>| -> Option<String> {
         let unique = rand::gen_range(0, 100) < 80;
         for list in if unique { [&uniq, &comm] } else { [&comm, &uniq] } {
             let w: Vec<f32> = list.iter().map(|n| { let a = g.asset(n); let series = a["DrawSeriesID"].as_str(); if have.contains(n) || series.is_some() && have.iter().any(|h| g.asset(h)["DrawSeriesID"].as_str() == series) { 0.0 } else { a["DrawWeight"].as_f64().unwrap_or(1.0) as f32 } }).collect();
@@ -119,7 +130,8 @@ pub fn place(g: &mut G) {
         }
         if !class.contains("InteractObjectReward") || low == g.win { continue }
         let mut add = |is: Is| list.push(Spot { id: id.clone(), actor: actor.clone(), at, text: text.clone(), is, gone: 0.0, t0: g.t as f32 });
-        if let Some(s) = g.s.found.iter().find_map(|f| f.strip_prefix(&format!("{id}="))) { add(Is::Soul(s.to_string())); continue }
+        let may = |n: &str| HIDDEN.contains(&id.as_str()) || g.asset(n)["FixedSpotCandidates"].as_array().into_iter().flatten().any(|x| *x == *id);
+        if let Some(s) = g.s.found.iter().find_map(|f| f.strip_prefix(&format!("{id}="))).filter(|n| may(n)) { add(Is::Soul(s.to_string())); continue }
         if let Some((_, sc, en, on)) = points.iter().find(|q| q.0 == id) {
             if *en && (on != "Win" || g.win) && (on != "Lose" || !g.win) { add(if id.starts_with("KeyItemSpot") || id.starts_with("SpecialPoint") { Is::Key } else { Is::Script(sc.clone()) }) }
         }
@@ -150,7 +162,7 @@ pub fn things(g: &mut G) -> Vec<Extra> {
     let eye = g.cam.pos;
     let t = g.t as f32;
     let face = |p: Vec3| -> Mat4 { let d = (eye - p) * vec3(1.0, 1.0, 0.0); let d = d.normalize_or_zero(); Mat4::from_cols(vec4(-d.y, d.x, 0.0, 0.0) * -1.0, vec4(d.x, d.y, 0.0, 0.0), vec4(0.0, 0.0, 1.0, 0.0), p.extend(1.0)) };
-    if !g.seated && !g.fam_in && g.room.levels.iter().any(|l| l.on && l.name.ends_with("SearchMode_Fam")) {
+    if standing(g) {
         let tex = if g.s.level == 4 { "T_FAM_STAND2_I_TYPEA" } else { "T_FAM_STAND1_I_TYPEA" };
         v.push(Extra { m: face(vec3(0.0, -244.0, 106.8)) * Mat4::from_scale(vec3(111.0, 1.0, 215.6)), what: What::Tex(tex.into()), tint: [1.12, 1.08, 1.12, 1.0], order: 0.0 });
     }
@@ -217,6 +229,10 @@ fn focus(g: &G) -> Option<usize> {
     }
     best.1
 }
+/// True when the hostess stands in the bar during the exploration.
+pub fn standing(g: &G) -> bool { !g.seated && !g.fam_in && g.room.levels.iter().any(|l| l.on && l.name.ends_with("SearchMode_Fam")) }
+/// Her body: centre and radius of the upright capsule around her.
+pub const BODY: (Vec2, f32) = (vec2(0.0, -244.0), 30.0);
 pub fn walk(g: &mut G) -> f32 {
     let i = g.input;
     let k = g.m.look;
@@ -231,7 +247,19 @@ pub fn walk(g: &mut G) -> f32 {
     let stuck = fl.blocked(from, r);
     let n = (d.length() / 4.0).ceil().max(1.0);
     let mut p = from;
-    for _ in 0..n as usize { let q = d / n; for w in [vec3(q.x, 0.0, 0.0), vec3(0.0, q.y, 0.0)] { if stuck || !fl.blocked(p + w, r) { p += w } } }
+    let body = standing(g) && from.z > -200.0;
+    for _ in 0..n as usize {
+        let (q, was) = (d / n, p);
+        for w in [vec3(q.x, 0.0, 0.0), vec3(0.0, q.y, 0.0)] { if stuck || !fl.blocked(p + w, r) { p += w } }
+        // the hostess blocks the way: slide around her
+        let (c, far) = (BODY.0, BODY.1 + GIRTH);
+        let v = p.truncate() - c;
+        if body && v.length() < far {
+            let e = c + v.normalize_or_zero() * far;
+            let e = vec3(e.x, e.y, p.z);
+            p = if stuck || !fl.blocked(e, r) { e } else { was };
+        }
+    }
     g.pos = p;
     (p - from).length()
 }
@@ -288,9 +316,11 @@ pub async fn run(g: &mut G) {
         // touch: on the prompt or on the object itself
         let hit = g.input.p.released && (g.input.p.pos - g.input.p.start).length() < 40.0 && { let d = crate::game::design(); let r = prompt.rect_of("Overlay_31"); Rect::new(r.x - 30.0, r.y - 45.0, r.w + 60.0, r.h + 100.0).contains(g.input.p.pos) || !g.pad.touch && g.cam.project(if g.spot_list[i].id == "Stool" { vec3(0.0, -215.0, 160.0) } else { g.spot_list[i].at }, d.w / d.h).is_some_and(|p| (vec2(p.x * d.w, p.y * d.h) - g.input.p.pos).length() < 230.0) };
         if !(hit || g.input.act) { continue }
+        let old = g.s.json();
         examine(g, i).await;
         fade = 0.0;
         if duel::over(g) { break }
+        if g.s.json() != old { g.s.store(); g.toast = 2.0 }
         g.control = true; last = None;
     }
     if aura != 0 { audio::stop(aura, 0.3) }

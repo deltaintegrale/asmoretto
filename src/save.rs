@@ -34,6 +34,17 @@ impl Save {
     /// Stores a named copy to return to ("duel", "search", "search_before").
     pub fn mark(&self, name: &str) { if name == "search" { let o = fs::load_save("mark_search.json"); if o.is_object() { fs::write_save("mark_search_before.json", &o) } } fs::write_save(&format!("mark_{name}.json"), &self.json()) }
     pub fn recall(name: &str) -> Option<Save> { let v = fs::load_save(&format!("mark_{name}.json")); v.is_object().then(|| Save::from(&v)) }
+    /// The state a run continues from: during a match, the end of the exploration before it.
+    pub fn resume(self) -> Save {
+        if self.stage != "duel" { return self }
+        let fits = |k: &Save| k.stage == "search" && k.hard == self.hard && (k.level == self.level && k.round == self.round || k.level + 1 == self.level && self.round == 1);
+        let old = || Save::recall("search").filter(|_| self.round > 1);
+        let Some(mut k) = Save::recall("before").filter(fits).or_else(|| old().filter(fits)) else { return self };
+        k.plevel = self.plevel; k.xp = self.xp; k.xp_was = self.xp; k.lp = self.lp;
+        k
+    }
+    /// Removes the named copies of an earlier run.
+    pub fn forget() { for n in ["search", "search_before", "duel", "before"] { fs::write_save(&format!("mark_{n}.json"), &Value::Null) } }
     pub fn has(&self, k: &str) -> bool { self.keys.iter().any(|x| x == k) }
     pub fn rank(&self, id: i32) -> i32 { self.ranks.iter().find(|r| r.0 == id).map(|r| r.1).unwrap_or(0) }
     pub fn rank_up(&mut self, id: i32) { match self.ranks.iter_mut().find(|r| r.0 == id) { Some(r) => r.1 = (r.1 + 1).min(3), None => self.ranks.push((id, 1)) } }

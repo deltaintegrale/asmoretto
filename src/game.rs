@@ -46,9 +46,13 @@ pub struct G {
     pub black: Tw<f32>, pub white: Tw<f32>, pub white_col: Color, pub vig: Tw<f32>, pub drunk: Tw<f32>, pub drunk_on: bool, pub blur: (f32, f32), pub dark: Tw<f32>, pub noise: f32, /// time since the drink, strength
     pub nega: (f32, f32), pub blur3: Tw<f32>, /// phase of the drunk waves
     drift: f32,
-    pub talk: Talk, pub comic: Comic, pub fam: Option<Rc<RefCell<Video>>>, pub fam_was: Option<Rc<RefCell<Video>>>, pub fam_flip: Option<(String, String, f32)>, pub fam_side: Option<Vm>, pub fam_name: String, pub phase: i32, pub fam_in: bool, pub fam_sync: String,
+    pub talk: Talk, pub comic: Comic, pub fam: Option<Rc<RefCell<Video>>>, pub fam_was: Option<Rc<RefCell<Video>>>, pub fam_next: Option<Rc<RefCell<Video>>>, pub fam_flip: Option<(String, String, f32)>, pub fam_side: Option<Vm>, pub fam_name: String, pub phase: i32, pub fam_in: bool, pub fam_sync: String,
     pub screen: Option<Rc<RefCell<Video>>>, pub screen_key: bool, pub screen_keep: bool, pub screen_flip: Option<(String, f32, f32, bool)>, pub screen_img: Option<(String, Vec2, f32, f32, Tw<f32>)>,
-    pub hands: Hands, pub glasses: Vec<Glass>, pub board: Tw<f32>, pub board_turn: Tw<f32>, pub shelf: Tw<f32>, pub shelf_drinks: Vec<usize>, pub score: [Tw<f32>; 4], pub tilt: Tw<f32>,
+    pub hands: Hands, pub glasses: Vec<Glass>, pub board: Tw<f32>, pub board_turn: Tw<f32>, pub shelf: Tw<f32>, pub shelf_drinks: Vec<usize>, /// bottles of the current turn
+    pub deck: Vec<usize>, /// sideways position of the hanging shelf
+    pub shelf_x: f32, /// what is pointed at: (bottle or else glass, index)
+    pub point: Option<(bool, usize)>, /// the scoreboard turned round, and the drink on its back
+    pub board_back: Tw<f32>, pub board_drink: usize, pub back_rt: RenderTarget, pub back_tree: Tree, pub score: [Tw<f32>; 4], pub tilt: Tw<f32>,
     pub hud: bool, pub hud_tree: Tree, pub coin_ui: bool, pub coin_shown: f32, pub coin_note: (i32, f32), pub belt: (String, f32), pub toast: f32, pub guide: String, pub flies: Vec<(Vec3, Vec3, f32)>, pub flies_on: bool, pub ending: Option<Tree>, pub ending_a: Tw<f32>,
     pub se: HashMap<String, u32>, pub abyss: bool, pub event_flags: HashSet<String>, pub actors: HashMap<String, (String, Mat4, f32, f32)>, pub control: bool, pub spots: bool, pub over_bonus: f32,
     pub input: Input, pub auto: bool, pub fast: f32, pub t: f64, pub dt: f32, pub frame: u64, pub rt: Option<RenderTarget>, pub edge: Option<RenderTarget>, pub glow: RenderTarget, pub look: Look, pub marked: Option<usize>, pub ghost: (String, Tw<f32>), pub focus: Tw<f32>, pub tune: Vec<f32>, pub plain: bool, pub board_rt: RenderTarget, pub board_tree: Tree, pub log: Vec<String>, pub pad: crate::pad::Pad, pub tally: (i32, i32, f32, f32), pub ask: Option<String>, pub fingers: Vec<(u64, u64, u8, Vec2)>, pub mute: bool, pub shot: Option<(String, u64)>, pub skip: bool, /// a decorative frame is around the screen, so coins and level sign move inwards (set again every frame)
@@ -109,14 +113,16 @@ impl G {
         ui::set_language(&m.lang);
         audio::set_volumes(m.vol[0], m.vol[1], m.vol[2], m.vol[3]);
         let board_rt = render_target(512, 512);
+        let back_rt = render_target(664, 604);
+        back_rt.texture.set_filter(FilterMode::Linear);
         board_rt.texture.set_filter(FilterMode::Linear);
         G {
             db, room, mode: Mode::Title, changed: false, s: Default::default(), m,
             eye: Tw::new(Seat::Bottles.place().0), tip: Tw::new(0.0), aim: None, cam: Cam { pos: Seat::Bottles.place().0, yaw: -90.0, pitch: 0.0, roll: 0.0, fov: 70.0 }, base: Cam { pos: Seat::Bottles.place().0, yaw: -90.0, pitch: 0.0, roll: 0.0, fov: 70.0 }, off: Tw::new(Vec3::ZERO), rot: Tw::new(Vec3::ZERO), fov: Tw::new(70.0), shake: (0.0, 0.0), pos: vec3(0.0, 0.0, 94.0), yaw: -90.0, pitch: 0.0, seated: true,
             black: Tw::new(1.0), white: Tw::new(0.0), white_col: WHITE, vig: Tw::new(0.4), drunk: Tw::new(0.0), drunk_on: false, blur: (0.0, 0.0), dark: Tw::new(0.0), noise: 0.0, nega: (0.0, 0.0), blur3: Tw::new(0.0), drift: 0.0,
             talk: Default::default(), comic: Comic { on: false, img: String::new(), full: false, film: None, off: Tw::new(Vec2::ZERO), zoom: Tw::new(1.0), black: Tw::new(0.0), skip: true, pos: None, overlay: String::new(), flips: vec![], glow: vec![], backdrop: String::new(), key: false },
-            fam: None, fam_was: None, fam_flip: None, fam_side: None, fam_name: String::new(), phase: 0, fam_in: false, fam_sync: String::new(), screen: None, screen_key: false, screen_keep: false, screen_flip: None, screen_img: None,
-            hands: Default::default(), glasses: vec![], board: Tw::new(1.0), board_turn: Tw::new(0.0), shelf: Tw::new(1.0), shelf_drinks: vec![], score: [Tw::new(0.0), Tw::new(6.0), Tw::new(0.0), Tw::new(14.0)], tilt: Tw::new(0.0),
+            fam: None, fam_was: None, fam_next: None, fam_flip: None, fam_side: None, fam_name: String::new(), phase: 0, fam_in: false, fam_sync: String::new(), screen: None, screen_key: false, screen_keep: false, screen_flip: None, screen_img: None,
+            hands: Default::default(), glasses: vec![], board: Tw::new(1.0), board_turn: Tw::new(0.0), shelf: Tw::new(1.0), shelf_drinks: vec![], deck: vec![], shelf_x: 0.0, point: None, board_back: Tw::new(0.0), board_drink: 0, back_rt, back_tree: Tree::new("WB_MainGame_Board_Drink"), score: [Tw::new(0.0), Tw::new(6.0), Tw::new(0.0), Tw::new(14.0)], tilt: Tw::new(0.0),
             hud: false, hud_tree: Tree::new("WB_MainGame"), coin_ui: false, coin_shown: 100.0, coin_note: (0, 0.0), belt: (String::new(), 0.0), toast: 0.0, guide: String::new(), flies: vec![], flies_on: false, ending: None, ending_a: Tw::new(0.0),
             se: HashMap::new(), abyss: false, event_flags: HashSet::new(), actors: HashMap::new(), control: false, spots: false, over_bonus: 0.0,
             input: Default::default(), auto: false, fast: 1.0, t: 0.0, dt: 0.016, frame: 0, rt: None, edge: None, glow: { let t = render_target(480, 270); t.texture.set_filter(FilterMode::Linear); t }, look: Look::new(), marked: None, ghost: (String::new(), Tw::new(0.0)), focus: Tw::new(0.0), plain: false, tune: std::env::var("ASMO_TUNE").unwrap_or_default().split(',').filter_map(|x| x.parse().ok()).collect(), board_rt, board_tree: Tree::new("WB_MainGame_Board"), log: vec![], pad: crate::pad::Pad::new(), tally: (0, 0, 0.0, 0.0), ask: None, fingers: vec![], mute: false, shot: None, skip: false, framed: false, can_skip: false, mouth: 0.0, talk_tree: Tree::new("WB_MainGame_DialogueText"), win: false, resumed: false, quit: false, locked: 0.0, frames: vec![], soul: String::new(), spot_list: vec![], memo: None, in_fam_room: false, death: None, notes: Default::default(), frozen: false, skip_tree: Tree::new("WB_Common_SkipButton"), real: 0.016, last_pos: Vec2::ZERO, fresh: false, every: 0.0, every_at: 0.0, lit: 0.0,
@@ -184,6 +190,15 @@ impl G {
     }
     pub fn table_level(&self) -> i32 { let r = self.round_info(); let t = r["FamTableLevel"].as_i64().unwrap_or(0) as i32; if t > 0 { t } else { self.s.level.min(4) } }
     pub fn round_info(&self) -> Value { let a = &self.asset(&format!("DA_GameLevel_0{}", self.s.level))["Rounds"]; let n = a.as_array().map(|a| a.len()).unwrap_or(1); a[((self.s.round - 1).max(0) as usize).min(n - 1)].clone() }
+    /// Chooses an animation and opens its film in advance, so that it starts without delay; returns the name for `play_fam`.
+    pub fn open_fam(&mut self, name: &str) -> String {
+        let n = if name.starts_with("Tavern.") { self.choose(name) } else { name.to_string() };
+        let d = self.asset(&n)["FamAnimationData"].clone();
+        self.fam_next = d["MediaSource"].as_str().filter(|_| d["MediaPlayerOptions"]["Loop"] != "Enabled").map(|m| Rc::new(RefCell::new(Video::open(m, false, false))));
+        n
+    }
+    /// Waits until the animation just started is on screen.
+    pub async fn fam_on(&mut self) { let mut t = 0.0; while t < 1.0 && self.fam_flip.is_none() && self.fam.as_ref().is_some_and(|f| { let f = f.borrow(); !f.ready() && !f.ended }) { self.frame().await; t += self.dt } }
     pub fn play_fam(&mut self, name: &str, script: Option<&str>) -> f32 {
         let name = if name.starts_with("Tavern.") { self.choose(name) } else { name.to_string() };
         if name.is_empty() { return 0.0 }
@@ -196,7 +211,9 @@ impl G {
         if let Some(m) = d["MediaSource"].as_str() {
             if looped && self.fam.as_ref().is_some_and(|f| f.borrow().name == m && !f.borrow().ended) { return 0.0 }
             if self.fam.as_ref().is_some_and(|f| f.borrow().ready()) { self.fam_was = self.fam.take() }
-            self.fam = Some(Rc::new(RefCell::new(Video::open(m, looped, false))));
+            let early = self.fam_next.take().filter(|f| f.borrow().name == m && !looped);
+            if let Some(f) = &early { f.borrow_mut().update(0.0) }
+            self.fam = Some(early.unwrap_or_else(|| Rc::new(RefCell::new(Video::open(m, looped, false)))));
             self.fam_flip = None;
             self.fam_sync = m.to_string();
             return if looped { 0.0 } else { self.db["films"][m].as_f64().unwrap_or(3.0) as f32 };
@@ -247,7 +264,7 @@ impl G {
     fn update(&mut self) {
         if self.frozen { return }
         let dt = self.dt;
-        for t in [&mut self.fov, &mut self.black, &mut self.white, &mut self.vig, &mut self.drunk, &mut self.dark, &mut self.board, &mut self.board_turn, &mut self.shelf, &mut self.tilt, &mut self.focus, &mut self.tip, &mut self.ending_a, &mut self.blur3, &mut self.comic.black, &mut self.comic.zoom] { t.step(dt) }
+        for t in [&mut self.fov, &mut self.black, &mut self.white, &mut self.vig, &mut self.drunk, &mut self.dark, &mut self.board, &mut self.board_turn, &mut self.board_back, &mut self.shelf, &mut self.tilt, &mut self.focus, &mut self.tip, &mut self.ending_a, &mut self.blur3, &mut self.comic.black, &mut self.comic.zoom] { t.step(dt) }
         for t in &mut self.score { t.step(dt) }
         self.tally_step(dt);
         self.ghost.1.step(dt); self.off.step(dt); self.eye.step(dt); self.rot.step(dt); self.comic.off.step(dt);
@@ -279,6 +296,11 @@ impl G {
         self.flies.retain(|f| f.2 < 3.0);
         for a in self.actors.values_mut() { a.2 += dt }
         for s in &mut self.spot_list { if s.gone > 0.0 { s.gone += dt } }
+        // the scoreboard shows the drink that is pointed at on its back
+        let seen = self.point.and_then(|(b, i)| if b { self.shelf_drinks.get(i).copied() } else { self.glasses.get(i).filter(|x| x.open && x.gone == 0.0).map(|x| x.drink) });
+        if let Some(d) = seen { self.board_drink = d }
+        let to = if seen.is_some() { 1.0 } else { 0.0 };
+        if self.board_back.b != to { if self.board_back.busy() { audio::play("RotateBoard", audio::Kind::Se, 1.0, 0.0); } self.board_back.go(to, 0.25) }
         // camera
         let (mut pos, yaw, pitch) = if self.seated { (self.eye.v, -90.0, self.tip.v) } else { (self.pos + vec3(0.0, 0.0, if self.pos.z < -200.0 { 46.0 } else { 86.0 }), self.yaw, self.pitch) };
         let c0 = Cam { pos, yaw, pitch, roll: 0.0, fov: 90.0 };
@@ -306,24 +328,21 @@ impl G {
         for k in 0..32 { let g = |b: i32| if k >> b & 1 == 1 { 1.0f32 } else { -1.0 }; let c = Cam { yaw: g(0) * d * 0.35, pitch: g(1) * d * 0.25, roll: g(2) * d * 0.5, ..o }; let m = c.onto(&o, aspect); let q = vec4(g(3), g(4), 1.0, 0.0); let z = m[2].dot(q); far = far.max((m[0].dot(q) / z).abs()).max((m[1].dot(q) / z).abs()) }
         far + 0.002
     }
-    /// Current strength of the negative effect after a strong drink.
+    /// Current strength of the negative effect after a strong drink, from 0 to 1.
     pub fn pulse(&self) -> f32 {
-        let (t, k) = (self.nega.0 - PULSE[0], self.nega.1);
-        if k <= 0.0 || t <= 0.0 { return 0.0 }
-        let ease = |x: f32| 1.0 - (x.clamp(0.0, 1.0) * std::f32::consts::FRAC_PI_2).cos();
-        let x = if t < PULSE[1] { ease(t / PULSE[1]).powf(1.552) } else { 1.0 - ease((t - PULSE[1] - PULSE[2]) / PULSE[3]) };
-        // a strong drink only adds a light veil; the full negative is used when the limit is exceeded
-        if k < 1.0 { return x }
-        // halfway between the image and its negative everything is grey, so pass through that range quickly
-        let x = ((x - 0.35) / 0.2).clamp(0.0, 1.0);
-        k * x * x * (3.0 - 2.0 * x)
+        let ease = |x: f32| 1.0 - (x * std::f32::consts::FRAC_PI_2).cos();
+        self.beat(PULSE, ease, ease)
     }
-    /// Current red/blue channel offset after a strong drink.
-    fn split(&self) -> f32 {
-        let t = self.nega.0 - PULSE[0];
+    /// One part of that effect: `s` = delay, rise, hold and fall; `up` and `down` are its curves.
+    fn beat(&self, s: [f32; 4], up: fn(f32) -> f32, down: fn(f32) -> f32) -> f32 {
+        let t = self.nega.0 - s[0];
         if self.nega.1 <= 0.0 || t <= 0.0 { return 0.0 }
-        let out = ((t - PULSE[1] - PULSE[2]) / PULSE[3]).clamp(0.0, 1.0);
-        (t / 0.26).min(1.0) * (1.0 - out * out * (3.0 - 2.0 * out))
+        if t < s[1] { up(t / s[1]) } else { 1.0 - down(((t - s[1] - s[2]) / s[3]).clamp(0.0, 1.0)) }
+    }
+    /// Red/blue channel offset and zoom after a strong drink; both end before the negative does.
+    fn split(&self) -> (f32, f32) {
+        let (up, down) = (|x: f32| 1.0 - (1.0 - x).powi(3), |x: f32| 1.0 - (1.0 - x).powi(2));
+        (self.beat([PULSE[0], 0.26, 0.03, 0.4], up, down), self.beat([PULSE[0], 0.05, 0.0, 0.5], up, down))
     }
     /// Moves the seated camera to one of the table views.
     pub fn sit(&mut self, how: Seat, d: f32) { let (p, t, f) = how.place(); self.eye.go(p, d); self.tip.go(t, d); self.fov.go(f, d) }
@@ -336,6 +355,15 @@ impl G {
             let q = (self.t as f32 * 1.7 + c.x * 0.13 + i as f32).sin();
             self.room.extra.push(Extra { m: Mat4::from_translation(c + vec3(x, 0.0, q * 0.35)) * Mat4::from_rotation_y((q * 2.5).to_radians()) * Mat4::from_scale(vec3(h * 317.0 / 438.0, 1.0, h)), what: What::Tex(format!("T2DA_Number#{k}")), tint: [1.0, 1.0, 1.0, a], order: 12.0 });
         }
+    }
+    /// Finds the bottle or the opened glass under the pointer. Without a mouse, the last touched one stays pointed at.
+    pub fn point_at(&mut self, d: Rect, p: Pointer, bottles: bool) {
+        if !(p.hover || p.down) { return }
+        let hit = |x: f32, w: f32, z0: f32, z1: f32| match (self.cam.project(vec3(x - w, -140.0, z1), d.w / d.h), self.cam.project(vec3(x + w, -140.0, z0), d.w / d.h)) { (Some(a), Some(b)) => p.pos.x >= a.x * d.w && p.pos.x < b.x * d.w && p.pos.y >= a.y * d.h && p.pos.y < b.y * d.h, _ => false };
+        let mut to = None;
+        if bottles && self.shelf.v < 0.5 { to = (0..self.shelf_drinks.len()).find(|i| hit((*i as f32 - 1.0) * 15.0 + self.shelf_x, 7.5, 157.0, 208.0)).map(|i| (true, i)) }
+        if to.is_none() { to = self.glasses.iter().position(|g| g.open && g.gone == 0.0 && hit(g.x, 10.0, 119.0, 152.0)).map(|i| (false, i)) }
+        self.point = to;
     }
     fn draw_board(&mut self) {
         let s = self.score;
@@ -350,6 +378,16 @@ impl G {
         clear_background(Color::new(0.0, 0.0, 0.0, 0.0));
         gfx::set_scale(1.0);
         self.board_tree.draw(Rect::new(0.0, 0.0, 512.0, 512.0), Pointer::default());
+        if self.board_back.v > 0.0 {
+            let (n, i) = { let a = self.drink(self.board_drink); (a["DrinkName"].as_str().unwrap_or("").to_string(), a["Icon"].as_str().unwrap_or("").to_string()) };
+            let t = &mut self.back_tree;
+            t.text("TextBlock_Name", &n); t.text("TextBlock_Plus", ""); t.n("Image_67").image(&i);
+            let mut cam = Camera2D::from_display_rect(Rect::new(0.0, 0.0, 664.0, 604.0));
+            cam.render_target = Some(self.back_rt.clone());
+            set_camera(&cam);
+            clear_background(Color::new(0.0, 0.0, 0.0, 0.0));
+            self.back_tree.draw(Rect::new(0.0, 0.0, 664.0, 604.0), Pointer::default());
+        }
         set_default_camera();
     }
     fn draw_room(&mut self) {
@@ -365,7 +403,8 @@ impl G {
         // move the scoreboard and the shelf out of view when not needed
         let up = |v: f32| Mat4::from_translation(vec3(0.0, 0.0, v));
         let bp = vec3(71.06, -170.88, 170.0);
-        let turn = Mat4::from_translation(bp) * Mat4::from_rotation_z((self.board_turn.v * -29.0).to_radians()) * Mat4::from_axis_angle(vec3(0.57, -0.82, 0.0).normalize(), (self.tilt.v * 14.0).to_radians()) * Mat4::from_translation(-bp);
+        let turn = Mat4::from_translation(bp) * Mat4::from_rotation_z((self.board_turn.v * -29.0).to_radians()) * Mat4::from_axis_angle(vec3(0.57, -0.82, 0.0).normalize(), (self.tilt.v * 14.0).to_radians()) * Mat4::from_rotation_z(self.board_back.v * std::f32::consts::PI) * Mat4::from_translation(-bp);
+        let front = self.board_back.v < 0.5;
         let b = up(self.board.v * 200.0) * turn;
         let on = self.board.v < 0.99;
         self.room.over.insert("StaticMeshActor_0@".into(), (false, Mat4::IDENTITY));
@@ -376,25 +415,27 @@ impl G {
             let base = if x == 0 { vec3(54.11, -181.54, 150.5) } else { vec3(86.87, -158.59, 150.5) };
             for it in self.room.items.iter_mut().filter(|i| i.name == n) { let r = it.m; let mut m = r; m.z_axis = vec4(0.0, 0.0, v.max(0.001), 0.0); m.w_axis = base.extend(1.0); it.m = m }
         }
-        self.room.over.insert("$Shelf".into(), (self.shelf.v > 0.99, up((self.shelf.v - 1.0) * 150.0)));
+        self.room.over.insert("$Shelf".into(), (self.shelf.v > 0.99, Mat4::from_translation(vec3(self.shelf_x, 0.0, (self.shelf.v - 1.0) * 150.0))));
         // one skull eye opens for every glass the hostess has emptied towards her next rule
         self.room.skip = vec!["$RuleIcon_Right".into(), "SM_GodRays".into()];
         for (k, n) in ["Left", "Right", "Center"].iter().enumerate() { if self.s.gauge <= k as i32 { for p in ["$EyeMesh_", "$EyeHalo_"] { self.room.skip.push(format!("{p}{n}")) } } }
-        if on { if let Some(n) = self.s.rules.first().and_then(|r| self.asset(&format!("DA_FamSkillItem_{r:04}"))["Icon"].as_str().map(|x| x.to_string())).filter(|n| n.starts_with("RuleIcon")) { if let Some(m) = self.room.items.iter().find(|i| i.name == "$RuleIcon_Right").map(|i| i.m) {
+        if on && front { if let Some(n) = self.s.rules.first().and_then(|r| self.asset(&format!("DA_FamSkillItem_{r:04}"))["Icon"].as_str().map(|x| x.to_string())).filter(|n| n.starts_with("RuleIcon")) { if let Some(m) = self.room.items.iter().find(|i| i.name == "$RuleIcon_Right").map(|i| i.m) {
             self.room.extra.push(Extra { m: b * Mat4::from_cols(m.x_axis * 100.0, vec4(-0.5736, 0.8192, 0.0, 0.0), m.y_axis * -100.0, m.w_axis), what: What::Tex(n), tint: [1.0; 4], order: 6.0 });
         } } }
         // bottles on the hanging shelf, each with its strength above it
         if self.shelf.v < 0.99 {
             let z = self.shelf.v * 150.0;
-            self.room.extra.push(Extra { m: Mat4::from_translation(vec3(0.0, -112.0, 190.0)) * Mat4::from_scale(vec3(84.0, 1.0, 118.0)), what: What::Tex("~T_LevelLook_Smoke_L2".into()), tint: [1.0, 0.68, 0.80, 0.34 * (1.0 - self.shelf.v)], order: 1.0 });
+            self.room.extra.push(Extra { m: Mat4::from_translation(vec3(self.shelf_x, -112.0, 190.0)) * Mat4::from_scale(vec3(84.0, 1.0, 118.0)), what: What::Tex("~T_LevelLook_Smoke_L2".into()), tint: [1.0, 0.68, 0.80, 0.34 * (1.0 - self.shelf.v)], order: 1.0 });
             for (i, id) in self.shelf_drinks.clone().into_iter().enumerate() {
-                let x = (i as f32 - 1.0) * 15.0;
+                let x = (i as f32 - 1.0) * 15.0 + self.shelf_x;
+                let near = self.point == Some((true, i));
+                let big = if near { 1.3 } else { 1.0 };
                 let v = self.drink_alcohol(id) * crate::duel::factor(self);
                 let pic = self.drink(id)["Icon"].as_str().unwrap_or("").to_string();
                 let at = vec3(x, -140.0, 185.0 + z);
                 if id >= 50 && id != 120 { let k = 1.0 + 0.04 * (self.t as f32 * 2.2 + x).sin(); self.room.extra.push(Extra { m: Mat4::from_translation(at + vec3(0.0, -1.0, -4.0)) * Mat4::from_scale(vec3(60.0 * k, 1.0, 60.0 * k)), what: What::Tex("T_BOTTLE_Aura".into()), tint: [1.0, 1.0, 1.0, 0.75], order: 9.0 }) }
-                self.room.extra.push(Extra { m: Mat4::from_translation(at) * Mat4::from_scale(vec3(60.0, 1.0, 60.0)), what: What::Tex(pic), tint: [1.0; 4], order: 10.0 });
-                self.stand_number(&v.to_string(), vec3(x, -139.0, 200.0 + z), 10.2, false, 1.0);
+                self.room.extra.push(Extra { m: Mat4::from_translation(at + vec3(0.0, if near { 1.5 } else { 0.0 }, 0.0)) * Mat4::from_scale(vec3(60.0 * big, 1.0, 60.0 * big)), what: What::Tex(pic), tint: [1.0; 4], order: 10.0 });
+                self.stand_number(&v.to_string(), vec3(x, if near { -137.0 } else { -139.0 }, 200.0 + z), 10.2 * big, near, 1.0);
             }
         }
         if self.fam.as_ref().is_some_and(|f| f.borrow().ready()) || self.fam_flip.is_some() { self.fam_was = None }
@@ -406,7 +447,10 @@ impl G {
         if on {
             let x = vec3(0.8192, 0.5736, 0.0);
             let m = b * Mat4::from_cols((x * 38.4).extend(0.0), vec4(-0.5736, 0.8192, 0.0, 0.0), vec4(0.0, 0.0, -38.4, 0.0), (bp + vec3(-0.5736, 0.8192, 0.0) * 4.0 + vec3(0.0, 0.0, 5.0)).extend(1.0));
-            self.room.extra.push(Extra { m, what: What::Own(self.board_rt.texture.raw_miniquad_id()), tint: [1.0; 4], order: 5.0 });
+            if front { self.room.extra.push(Extra { m, what: What::Own(self.board_rt.texture.raw_miniquad_id()), tint: [1.0; 4], order: 5.0 }) } else {
+                let m = b * Mat4::from_cols((x * -664.0 * 0.046875).extend(0.0), vec4(0.5736, -0.8192, 0.0, 0.0), vec4(0.0, 0.0, -604.0 * 0.046875, 0.0), (bp - vec3(-0.5736, 0.8192, 0.0) * 2.0).extend(1.0));
+                self.room.extra.push(Extra { m, what: What::Own(self.back_rt.texture.raw_miniquad_id()), tint: [1.0; 4], order: 5.0 })
+            }
         }
         if let Some((f, b, t)) = &self.fam_flip {
             if self.fam_in || self.seated {
@@ -421,7 +465,7 @@ impl G {
             let (n, fr) = if up > 0.0 && (up < 0.375 || g.gone > 0.0) { ("PF_GLASS_A_TYPEA_SELECT", self.room.frame_of("PF_GLASS_A_TYPEA_SELECT", up, false)) } else if up > 0.0 { ("PF_GLASS_A_TYPEB", self.room.frame_of("PF_GLASS_A_TYPEB", up - 0.375, true)) } else { ("PF_GLASS_A_TYPEA_LOOP", self.room.frame_of("PF_GLASS_A_TYPEA_LOOP", g.t + g.id as f32 * 0.3, true)) };
             let a = (g.t * 5.0).min(1.0) * (1.0 - (g.gone - RAISED) / 0.1).clamp(0.0, 1.0);
             let near = if g.by == 1 { 10.0 * (g.gone / RAISED).min(1.0) } else { 0.0 };
-            let hot = self.aim == Some(i);
+            let hot = self.aim == Some(i) || self.point == Some((false, i));
             let less = (g.open || !g.label.is_empty()) && g.alcohol.is_some_and(|v| v < 0);
             let tint = if less { [0.45, 0.75, 1.3, a] } else if hot { [2.0, 1.685, 1.685, a] } else { [1.0, 1.0, 1.0, a] };
             let text = if g.open { g.alcohol.map(|v| v.to_string()).unwrap_or("?".into()) } else if !g.label.is_empty() { g.label.clone() } else { "?".into() };
@@ -498,13 +542,13 @@ void main(){ vec4 m = texture2D(Texture, uv); vec4 lo = vec4(9.0), hi = vec4(0.0
         use std::hash::{Hash, Hasher};
         let (w, h) = self.look_size();
         let mut k = std::collections::hash_map::DefaultHasher::new();
-        (w as i32, h as i32, self.m.quality, self.m.filter, self.m.shadows, self.m.mirror, self.m.effects, self.room.level_key()).hash(&mut k);
+        (w as i32, h as i32, self.m.quality, self.m.filter, self.m.shadows, self.m.mirror, self.m.effects, self.room.level_key(), self.point, self.board_drink).hash(&mut k);
         let key = k.finish();
         self.look.since += self.real;
         self.look.shown += self.real;
         let c = self.base;
         let moved = self.look.cam.is_none_or(|o| !(self.drunk_on && !crate::phone::saving()) && ((o.pos - c.pos).length() > 0.01 || (o.yaw - c.yaw).abs() + (o.pitch - c.pitch).abs() + (o.roll - c.roll).abs() + (o.fov - c.fov).abs() > 0.005));
-        let busy = [&self.fov, &self.vig, &self.drunk, &self.dark, &self.board, &self.board_turn, &self.shelf, &self.tilt, &self.focus, &self.tip, &self.blur3, &self.ghost.1].iter().any(|t| t.busy()) || self.score.iter().any(|t| t.busy())
+        let busy = [&self.fov, &self.vig, &self.drunk, &self.dark, &self.board, &self.board_turn, &self.board_back, &self.shelf, &self.tilt, &self.focus, &self.tip, &self.blur3, &self.ghost.1].iter().any(|t| t.busy()) || self.score.iter().any(|t| t.busy())
             || self.eye.busy() || self.off.busy() || self.rot.busy() || self.shake.0 > 0.0 || self.blur.0 > 0.0 || self.pulse() > 0.0 || self.glasses.iter().any(|g| (g.to - g.x).abs() > 0.05 || g.gone > 0.0 && g.gone < RAISED + 0.15 || g.held > 0.0 && g.held < 0.4 || g.t < 0.3) || self.actors.values().any(|a| a.3 > 0.0);
         // on a phone, an idle room is rendered only when the hostess's video has a new frame, and the frame rate drops when the screen is not touched
         let film = self.fam.as_ref().map(|f| f.borrow().frame_no).unwrap_or(0) + self.fam_flip.as_ref().map(|f| (f.2 * 24.0) as usize).unwrap_or(0) + 100000 * self.lips();
@@ -656,7 +700,7 @@ void main(){ vec2 p = uv; float t = A.w;
  // strong drink: slight zoom, red/blue channel offset, light veil
  vec2 o = (p - 0.5) * (1.0 - 0.06 * N.z);
  vec3 c = vec3(whole(0.5 + o * (1.0 + N.y)).r, whole(0.5 + o).g, whole(0.5 + o * (1.0 - N.y)).b);
- c = clamp((c * v - 0.02 * N.w) * (1.0 + 0.3 * N.w), 0.0, 1.0);
+ c = clamp((c * v - 0.012 * N.w) * (1.0 + 0.19 * N.w), 0.0, 1.0);
  vec3 n = clamp((0.5 - c) * 1.677 + 0.5, 0.0, 1.0) * vec3(0.946, 0.869, 0.898);
  vec3 l = pow(c, vec3(2.2)), m = pow(n, vec3(2.2));
  // the veil is added as light, so bright areas stay bright; over the limit the image becomes its negative
@@ -668,7 +712,7 @@ void main(){ vec2 p = uv; float t = A.w;
         let f4 = |n: &'static str| (n, UniformType::Float4);
         let look = self.look();
         let far = if self.focus.v > 0.01 && self.m.effects { [6, 10, 14][self.m.quality.clamp(0, 2) as usize] } else { 0 };
-        let pulse = self.split() > 0.0;
+        let pulse = self.nega.1 > 0.0 && self.nega.0 > PULSE[0];
         let warp = self.drunk_on || self.blur.0 > 0.0 && self.blur.1 > 0.0;
         let (hot, glow) = (!self.room.hot.is_empty(), self.m.quality > 0);
         let make = |far: i32, warp: bool, pulse: bool| {
@@ -698,8 +742,8 @@ void main(){ vec2 p = uv; float t = A.w;
             let lv = self.drunk.v.clamp(0.0, 4.0); let (i, f) = (lv as usize, lv.fract());
             let glide = |v: [f32; 5]| v[i] + (v[(i + 1).min(4)] - v[i]) * f;
             m.set_uniform("W", if self.drunk_on { vec4(glide([0.03, 0.08, 0.12, 0.01, 0.12]), glide([1.12, 1.18, 1.27, 1.27, 1.27]), glide([0.0, 0.0, 0.0, 1.0, 1.0]), self.drift) } else { Vec4::ZERO });
-            let (x, a) = (self.pulse(), self.nega.1); let sp = self.split();
-            m.set_uniform("N", vec4(if a < 1.0 { x * a } else { x }, 0.075 * sp, sp, sp));
+            let (sp, zoom) = self.split();
+            m.set_uniform("N", vec4(self.pulse() * self.nega.1, 0.047 * sp, zoom, sp));
             if let Some(e) = &self.edge { m.set_texture("Edge", e.texture.clone()) }
             m.set_texture("Glow", self.glow.texture.clone());
             for (n, t) in [("Line", &self.look.line), ("Halo", &self.look.halo)] { if let Some(t) = t { m.set_texture(n, t.texture.clone()) } }
@@ -905,9 +949,9 @@ void main(){ vec2 p = uv; float t = A.w;
         gfx::set_scale(1.0 / k);
         if world { if let Some(t) = &self.look.rt { gfx::img(&t.texture, d, WHITE) } crate::search::draw_soul(self, d); self.draw_hands(d) }
         if let Some((n, t, h, looped)) = self.screen_flip.clone() { if looped || t < self.room.flip_len(&n).0 as f32 / self.room.flip_len(&n).1 {
-            // scale the whole effect sheet to the screen, so that every frame keeps its place and size
+            // scale the whole effect sheet to the screen, so that every frame keeps its place and size; a height below zero fits the sheet instead of covering the screen
             let (w, tall) = self.room.flip_sheet(&n);
-            self.flip_whole(&n, self.room.frame_of(&n, t, looped), vec2(d.w / 2.0, d.h / 2.0), (d.w / w).max(d.h / tall) * (h / 100.0).max(1.0), 0.85)
+            self.flip_whole(&n, self.room.frame_of(&n, t, looped), vec2(d.w / 2.0, d.h / 2.0), if h < 0.0 { d.h / tall * -h / 100.0 } else { (d.w / w).max(d.h / tall) * (h / 100.0).max(1.0) }, if h < 0.0 { 1.0 } else { 0.85 })
         } }
         if world { self.draw_hud(d) }
         if self.black.v > 0.0 { draw_rectangle(0.0, 0.0, d.w, d.h, Color::new(0.0, 0.0, 0.0, self.black.v)) }

@@ -107,6 +107,8 @@ pub fn scene(g: &mut G) {
 }
 /// Updates the state when the player returns to the table after exploring.
 pub fn leave_search(g: &mut G) {
+    // a run continued from the menu starts again here, with everything collected
+    if g.s.stage == "search" { g.s.store(); g.s.mark("before") }
     let keys = |g: &G, k: &str| g.s.has(k);
     let up = match g.s.level { 1 => keys(g, "KEY_SILVER"), 2 => keys(g, "KEY_GOLD"), 3 => keys(g, "KEY_AUREA_FRAGMENT") && g.s.wins >= 3 && g.s.approve, _ => false };
     g.s.advanced = false;
@@ -232,6 +234,7 @@ async fn bottles_phase(g: &mut G, t: &mut Turn) -> Vec<usize> {
     let free = 1 + soul_bonus(g, "FreeChangeCountBonus") + round_bonus(g, "FreeChangeCountBonus");
     let base = { let r = num(&g.round_info()["RerollCostBaseOverride"]); if r > 0 { r } else { num(&g.asset(&format!("DA_GameLevel_0{}", g.s.level))["RerollCostBase"]).max(10) } };
     let mut first = true;
+    let mut hands: Option<Choice> = None;
     g.sit(Seat::Bottles, 0.5);
     loop {
         let mut set = mix(g);
@@ -241,9 +244,9 @@ async fn bottles_phase(g: &mut G, t: &mut Turn) -> Vec<usize> {
         g.shelf.go(0.0, 0.25);
         g.se("RackDown");
         if set.iter().any(|d| *d >= 40) { g.se("SpecialBottleApper"); }
-        g.wait(0.4).await;
+        stay(g, &mut hands, 0.4).await;
         g.se("JudgeBottleSlotin");
-        g.wait(0.15).await;
+        stay(g, &mut hands, 0.15).await;
         if first { menus::help_once(g, "HELP_010").await; g.side("CS_Battle_Bottle_Wait_Select") }
         if over(g) { return set }
         first = false;
@@ -256,73 +259,107 @@ async fn bottles_phase(g: &mut G, t: &mut Turn) -> Vec<usize> {
         info.text("TextBlock_CoinBonus", &format!("+ {}", b.3));
         let l = ui::tr("#SYS_05BTN_ING_000");
         let r = ui::tr("#SYS_05BTN_ING_001");
-        let yes = hands_choice(g, &l, Some(cost), &r, None, cost <= g.s.coins, true, &mut |g, d| { let p = g.input.p; info.draw(d, p); if info.clicked("HelpButton") { g.ask = Some("HELP_010".into()) } }).await;
+        let ok = cost <= g.s.coins;
+        let c = hands.get_or_insert_with(|| Choice { quick: true, ..Choice::new(&l, Some(cost), &r, None, ok, true) });
+        c.price(cost, ok);
+        let yes = c.pick(g, &mut |g, d| { let p = g.input.p; g.point_at(d, p, true); info.draw(d, p); if info.clicked("HelpButton") { g.ask = Some("HELP_010".into()) } }).await;
         if over(g) { return set }
         g.shelf.go(1.0, 0.25);
         if yes {
             g.side("CS_Battle_Bottle_Confirm");
             g.coins(b.3); g.se("ChallengeBonus"); g.se("GainCoins");
+            g.point = None;
             g.wait(0.5).await;
-            g.shelf_drinks.clear();
+            g.deck = std::mem::take(&mut g.shelf_drinks);
             return set;
         }
+        g.point = None;
         t.changes += 1;
         if cost > 0 { g.coins(-cost); g.se("LoseCoins"); }
         g.side("CS_Battle_Bottle_Cancel");
-        g.wait(0.3).await;
+        stay(g, &mut hands, 0.5).await;
     }
 }
 /// Name of the ribbon image behind a hand's label, one or two lines high; each has two variants.
 pub fn ribbon(lines: usize, cut: usize, hot: bool) -> String { format!("Tavern_GUI_06_HandUI_OK-Cancel-0{}_{lines}W_Dup_{cut}", if hot { "2_Focus_Hand_focus_obi" } else { "1_normal_Hand_normal_obi" }) }
-/// The yes/no choice with two hands: false = left, true = right.
-pub async fn hands_choice(g: &mut G, left: &str, lcost: Option<i32>, right: &str, rcost: Option<i32>, left_ok: bool, check: bool, more: &mut dyn FnMut(&mut G, Rect)) -> bool {
-    let mut t = Tree::new("WB_Choise");
-    for (side, s, cost) in [("Left", left, lcost), ("Right", right, rcost)] {
-        let k = (cost.is_some()) as usize;
-        t.n(&format!("WidgetSwitcher_Image_{side}")).idx = k; t.n(&format!("WidgetSwitcher_Text_{side}")).idx = k;
-        t.text(&format!("TextBox_{side}"), s);
-        t.text(&format!("TextBox_UseCoin_{side}_00"), s); t.text(&format!("TextBox_UseCoin_{side}_01"), &cost.unwrap_or(0).to_string());
+/// Frames of the left hand's gesture, during which no button answers.
+const SHAKE: f32 = 32.0 / 24.0;
+/// The yes/no choice with two hands.
+pub struct Choice { t: Tree, up: [f32; 2], s: f32, hot: String, done: usize, at: f32, left_ok: bool, /// the left button answers at once and the hands stay on screen
+    pub quick: bool, /// the left button makes no sound
+    pub mute: bool, busy: Option<f32> }
+impl Choice {
+    pub fn new(left: &str, lcost: Option<i32>, right: &str, rcost: Option<i32>, left_ok: bool, check: bool) -> Choice {
+        let mut t = Tree::new("WB_Choise");
+        for (side, s, cost) in [("Left", left, lcost), ("Right", right, rcost)] {
+            let k = (cost.is_some()) as usize;
+            t.n(&format!("WidgetSwitcher_Image_{side}")).idx = k; t.n(&format!("WidgetSwitcher_Text_{side}")).idx = k;
+            t.text(&format!("TextBox_{side}"), s);
+            t.text(&format!("TextBox_UseCoin_{side}_00"), s); t.text(&format!("TextBox_UseCoin_{side}_01"), &cost.unwrap_or(0).to_string());
+        }
+        t.n("Root_Hand_Left").off = !left_ok;
+        t.n("HandCheckButton").show(check);
+        Choice { t, up: [0.0; 2], s: 0.0, hot: String::new(), done: 0, at: 0.0, left_ok, quick: false, mute: false, busy: None }
     }
-    t.n("Root_Hand_Left").off = !left_ok;
-    t.n("HandCheckButton").show(check);
-    let mut up = [0.0f32; 2];
-    let (mut s, mut hot, mut done, mut at) = (0.0f32, String::new(), 0, 0.0f32);
-    loop {
+    /// Changes the price of the left button and whether it can be paid.
+    pub fn price(&mut self, cost: i32, ok: bool) { self.left_ok = ok; self.t.n("Root_Hand_Left").off = !ok; self.t.text("TextBox_UseCoin_Left_01", &cost.to_string()); }
+    /// One frame; the answer, once there is one: false = left, true = right.
+    async fn step(&mut self, g: &mut G, live: bool, more: &mut dyn FnMut(&mut G, Rect)) -> Option<bool> {
         // the hovered hand moves up and its ribbon turns pink
         let glide = |x: f32| x * x * (3.0 - 2.0 * x);
+        let (s, at, done) = (self.s, self.at, self.done);
+        let t = &mut self.t;
         let come = 400.0 * (1.0 - glide((s * 2.0).min(1.0)));
         for (i, side) in ["Left", "Right"].iter().enumerate() {
-            let hot = done == 0 && t.on(&format!("NavButton{side}")) || done == i + 1;
-            up[i] = (up[i] + g.dt * if hot { 4.0 } else { -4.0 }).clamp(0.0, 1.0);
-            let (y, me) = (come - 60.0 * glide(up[i]), done == i + 1);
+            let hot = done == 0 && self.busy.is_none() && t.on(&format!("NavButton{side}")) || done == i + 1 || i == 0 && self.busy.is_some_and(|b| b < 0.65);
+            self.up[i] = (self.up[i] + g.dt * if hot { 4.0 } else { -4.0 }).clamp(0.0, 1.0);
+            let (y, me) = (come - 60.0 * glide(self.up[i]), done == i + 1);
             let go = if me { glide(((at - 0.2) / if i == 0 { 0.25 } else { 0.35 }).clamp(0.0, 1.0)) } else { 0.0 };
-            let h = t.n(["Hand_L", "Hand_R"][i]); h.rt[0] = [-600.0, 800.0][i] * go; h.rt[1] = y - 100.0 * go;
+            // staying on screen, the left hand only sways a little
+            let sway = match self.busy { Some(b) if i == 0 && b < 0.65 => { let k = [(0.0, 0.0), (0.2, -10.0), (0.4, 5.0), (0.65, 0.0)]; k.windows(2).find(|w| b <= w[1].0).map(|w| w[0].1 + (w[1].1 - w[0].1) * glide((b - w[0].0) / (w[1].0 - w[0].0))).unwrap_or(0.0) } _ => 0.0 };
+            let h = t.n(["Hand_L", "Hand_R"][i]); h.rt[0] = [-600.0, 800.0][i] * go + sway; h.rt[1] = y - 100.0 * go;
             t.n(&format!("Root_Hand_{side}")).rt[1] = y + if me { 500.0 * (at / 0.15).min(1.0) } else { 0.0 };
             for w in 1..3 { let k = (w + i) % 2; t.n(&format!("Obi_{side}_{w}W")).image(&ribbon(w, k, hot)) }
+            t.n(&format!("TextBox_UseCoin_{side}_01")).col = Some(if hot { [0.0097, 0.007, 0.0097, 1.0] } else { [1.0, 0.0, 0.1022, 1.0] });
         }
         for (n, side) in [("Hand_L", 1), ("Hand_R", 2)] {
-            let (anim, fr) = if done == side { if side == 1 { ("T2DArray_Choise_No", (at * 24.0) as usize) } else { ("T2DArray_Choise_Yes", (at * 24.0) as usize) } } else { ("T2DArray_Choise_Wait", (s * 24.0) as usize % 24) };
+            let (anim, fr) = if done == side { if side == 1 { ("T2DArray_Choise_No", (at * 24.0) as usize) } else { ("T2DArray_Choise_Yes", (at * 24.0) as usize) } } else if let (1, Some(b)) = (side, self.busy) { ("T2DArray_Choise_No", (b * 24.0) as usize) } else { ("T2DArray_Choise_Wait", (s * 24.0) as usize % 24) };
             let max = match anim { "T2DArray_Choise_No" => 40, "T2DArray_Choise_Yes" => 23, _ => 23 };
             let tx = gfx::tex_at(&g.layer(anim, fr.min(max)));
             let a = if done != 0 && done != side { (1.0 - at * 4.0).max(0.0) } else { 1.0 };
             if let Some(h) = t.n(n).find_mut("Image") { if let Some((x, q)) = tx { h.tex = Some(x); h.part = q } else { h.tex = None } h.op = a }
         }
-        if done != 0 { for n in ["HandCheckButton", if done == 1 { "Root_Hand_Right" } else { "Root_Hand_Left" }] { t.n(n).op = (1.0 - at * 5.0).max(0.0) } } else { t.alpha = (s * 4.0).min(1.0) }
-        let m = &mut t;
-        g.paint(&mut |g, d| { more(g, d); let p = if done == 0 { g.input.p } else { Pointer::default() }; m.draw(d, p) }).await;
-        s += g.dt;
-        if over(g) { return true }
-        if done != 0 { at += g.dt; if at > if done == 1 { 0.75 } else { 0.7 } { return done == 2 } continue }
-        if t.hot != hot { hot = t.hot.clone(); if hot.contains("NavButton") { g.se("FocusHand"); } }
-        if menus::poll(g).await { if over(g) { return true } continue }
-        if s < 0.35 { continue }
-        if t.clicked("HandCheckButton") { g.se("OpenInfoPanel"); menus::hand_check(g).await; continue }
+        if done != 0 { for n in ["HandCheckButton", if done == 1 { "Root_Hand_Right" } else { "Root_Hand_Left" }] { t.n(n).op = (1.0 - at * 5.0).max(0.0) } } else { t.alpha = (s * 4.0).min(1.0); t.n("Root_Hand_Right").op = if self.busy.is_some() { 0.7 } else { 1.0 } }
+        let open = done == 0 && live && self.busy.is_none();
+        g.paint(&mut |g, d| { more(g, d); let p = if open { g.input.p } else { Pointer::default() }; t.draw(d, p) }).await;
+        self.s += g.dt;
+        if let Some(b) = &mut self.busy { *b += g.dt; if *b >= SHAKE { self.busy = None } }
+        if over(g) { return Some(true) }
+        if done != 0 { self.at += g.dt; if self.at > if done == 1 { 0.75 } else { 0.7 } { return Some(done == 2) } return None }
+        if !live { return None }
+        if self.t.hot != self.hot { self.hot = self.t.hot.clone(); if self.hot.contains("NavButton") { g.se("FocusHand"); } }
+        if menus::poll(g).await { return over(g).then_some(true) }
+        if self.s < 0.35 || !open { return None }
+        if self.t.clicked("HandCheckButton") { g.se("OpenInfoPanel"); menus::hand_check(g).await; return None }
         let key = (is_key_pressed(KeyCode::Left), is_key_pressed(KeyCode::Right));
-        if t.clicked("NavButtonRight") || key.1 { done = 2; g.se("ClickRightHand2"); }
-        else if t.clicked("NavButtonLeft") || key.0 { if left_ok { done = 1; g.se("ClickLeftHand2"); } else { g.se("KnackCardError"); } }
         g.event_flags.remove("menu_tap");
+        if self.t.clicked("NavButtonRight") || key.1 { self.done = 2; g.se("ClickRightHand2"); }
+        else if self.t.clicked("NavButtonLeft") || key.0 {
+            if !self.left_ok { g.se("KnackCardError"); return None }
+            if !self.mute { g.se("ClickLeftHand2"); }
+            if self.quick { self.busy = Some(0.0); return Some(false) }
+            self.done = 1;
+        }
+        None
     }
+    pub async fn pick(&mut self, g: &mut G, more: &mut dyn FnMut(&mut G, Rect)) -> bool { loop { if let Some(v) = self.step(g, true, more).await { return v } } }
+    /// Keeps the hands on screen for a while without asking anything.
+    pub async fn hold(&mut self, g: &mut G, sec: f32) { let mut t = 0.0; while t < sec && !g.skip { if self.step(g, false, &mut |_, _| {}).await.is_some() { return } t += g.dt } }
 }
+/// Asks once with the two hands: false = left, true = right.
+pub async fn hands_choice(g: &mut G, left: &str, lcost: Option<i32>, right: &str, rcost: Option<i32>, left_ok: bool, check: bool, more: &mut dyn FnMut(&mut G, Rect)) -> bool { Choice::new(left, lcost, right, rcost, left_ok, check).pick(g, more).await }
+/// Waits, with the hands on screen when there are any.
+async fn stay(g: &mut G, c: &mut Option<Choice>, sec: f32) { match c { Some(c) => c.hold(g, sec).await, None => g.wait(sec).await } }
 async fn serve(g: &mut G, set: &[usize]) {
     g.sit(Seat::Glasses, 0.5);
     let order = shuffled(set.to_vec());
@@ -382,6 +419,31 @@ fn card_text(g: &G, t: &Turn, i: usize, w: &mut Tree, at: &str) {
     w.n(&q("HorizontalBox_KnackCost")).show(rule(g, 19) && id < 100); w.text(&q("Text_KnackCost"), &(100 * factor(g)).to_string());
     w.n(&q("HelpButton_FamKnack")).show(false); w.n(&q("HelpButton_DrunkKnack")).show(false);
 }
+/// Look at the table: the bottles of this turn beside the glasses, whose names appear on the back of the scoreboard.
+async fn status_check(g: &mut G) {
+    let was = (g.hud, g.coin_ui, g.off.b, g.eye.b, g.tip.b, g.fov.b);
+    g.hud = false; g.coin_ui = false; g.aim = None; g.point = None;
+    g.se("OpenInfoPanel"); g.se("RackDown");
+    g.sit(Seat::Bottles, 0.3); g.off.go(vec3(0.0, 0.0, 0.0), 0.3);
+    g.shelf_x = -65.0; g.shelf_drinks = g.deck.clone(); g.shelf.go(0.0, 0.25);
+    let mut w = Tree::new("WB_MainGame_StatusCheck");
+    w.n("BackGuideGlyph").show(false);
+    let (mut s, mut hot) = (0.0f32, String::new());
+    loop {
+        w.alpha = (s * 5.0).min(1.0);
+        let m = &mut w;
+        g.paint(&mut |g, d| { let p = g.input.p; g.point_at(d, p, true); m.draw(d, p) }).await;
+        s += g.dt;
+        if over(g) { break }
+        if w.hot != hot { hot = w.hot.clone(); if !hot.is_empty() { g.se("FocusButton"); } }
+        if s > 0.3 && (w.clicked("BackButton") || g.input.back) { g.input.back = false; g.se("CancelSelected"); break }
+    }
+    g.point = None;
+    g.off.go(was.2, 0.3); g.eye.go(was.3, 0.3); g.tip.go(was.4, 0.3); g.fov.go(was.5, 0.3); g.shelf.go(1.0, 0.25);
+    (g.hud, g.coin_ui) = (was.0, was.1);
+    g.wait(0.3).await;
+    g.shelf_x = 0.0; g.shelf_drinks.clear();
+}
 async fn cards_phase(g: &mut G, t: &mut Turn) {
     if g.s.hand.is_empty() { return }
     g.sit(Seat::Cards, 0.5);
@@ -389,7 +451,7 @@ async fn cards_phase(g: &mut G, t: &mut Turn) {
     if over(g) { return }
     menus::help_once(g, "HELP_020").await;
     let mut w = Tree::new("WB_MainGame_BeforeStart_V2");
-    for n in ["WidgetSwitcher", "WB_MainGame_DialogueText", "StatusCheckButton", "KnackTaxCoin", "DiscardMessageBox"] { w.n(n).show(false) }
+    for n in ["WidgetSwitcher", "WB_MainGame_DialogueText", "KnackTaxCoin", "DiscardMessageBox"] { w.n(n).show(false) }
     w.text("TextBox_Right", &ui::tr("#SYS_05BTN_ING_030"));
     let mut sel: Option<usize> = None;
     let mut s = 0.0f32;
@@ -418,6 +480,7 @@ async fn cards_phase(g: &mut G, t: &mut Turn) {
         if menus::poll(g).await { continue }
         if s < 0.35 { continue }
         if w.clicked("GameMenuOpenButton") { menus::game_menu(g).await; continue }
+        if w.clicked("StatusCheckButton") && hit.is_none() { status_check(g).await; s = 0.0; continue }
         // Button hit areas belong to the last drawn frame, so check them before handling this frame's tap.
         if w.clicked("NavButton") && hit.is_none() { g.se("ClickRightHand2"); break }
         let tap = g.input.p.released && (g.input.p.pos - g.input.p.start).length() < 60.0;
@@ -441,24 +504,27 @@ async fn cards_phase(g: &mut G, t: &mut Turn) {
     g.sit(Seat::Glasses, 0.5);
     g.run("CS_Battle_Knack_Select_End").await;
 }
-fn raise(g: &mut G, i: usize) -> usize { g.se("SelectGlass"); g.glasses[i].held = 0.001; i }
+fn raise(g: &mut G, i: usize) -> usize { g.point = None; g.se("SelectGlass"); g.glasses[i].held = 0.001; i }
 fn take(g: &mut G, i: usize, by: u8) { let x = &mut g.glasses[i]; x.by = by; if x.gone == 0.0 { x.gone = 0.001 } }
 /// Lets the player pick a glass. None = cancelled.
 pub async fn choose_glass(g: &mut G, only_closed: bool, back: bool) -> Option<usize> {
     let mut guide = Tree::new("WB_MainGame_SelectGlassGuide");
     guide.n("Overlay_Root").op = 1.0;
     let mut b = Tree::new("WB_Common_KnackCancelButton");
+    let mut look = Tree::new("WB_MainGame_StatusCheckButton");
     let (mut hot, mut s) = (None, 0.0f32);
     let mut kb: Option<usize> = None;
     loop {
         g.aim = hot.or(kb);
         let mut spots = vec![];
         {
-            let (gd, bt) = (&mut guide, &mut b);
+            let (gd, bt, lk) = (&mut guide, &mut b, &mut look);
+            lk.alpha = (s * 4.0).min(1.0);
             g.paint(&mut |g, d| {
                 for (i, x) in g.glasses.iter().enumerate() { if x.gone > 0.0 || only_closed && x.open { continue } if let (Some(a), Some(z)) = (g.cam.project(vec3(x.x - 10.0, -140.0, 152.0), d.w / d.h), g.cam.project(vec3(x.x + 10.0, -140.0, 119.0), d.w / d.h)) { spots.push((i, Rect::new(a.x * d.w, a.y * d.h, (z.x - a.x) * d.w, (z.y - a.y) * d.h))) } }
                 gd.draw(Rect::new(d.w / 2.0 - 335.0, d.h - 190.0, 670.0, 90.0), Pointer::default());
                 if back { let p = g.input.p; bt.draw(Rect::new(d.w - 410.0, d.h - 230.0, 220.0, 60.0), p) }
+                else if !g.deck.is_empty() { let p = g.input.p; g.point_at(d, p, false); lk.draw(Rect::new(d.w - 360.0, 572.0, 440.0, 86.0), p) }
             }).await;
         }
         s += g.dt;
@@ -467,6 +533,7 @@ pub async fn choose_glass(g: &mut G, only_closed: bool, back: bool) -> Option<us
         if spots.is_empty() { return None }
         if back && (b.clicked("SkipButton") || g.input.back) { g.input.back = false; g.se("CancelSelected"); return None }
         if menus::poll(g).await { continue }
+        if !back && look.clicked("OpenButton") { status_check(g).await; s = 0.0; look.click.clear(); continue }
         let at = spots.iter().find(|q| q.1.contains(g.input.p.pos)).map(|q| q.0);
         let now = if g.input.p.hover || g.input.p.down { at } else { None };
         if now != hot { if now.is_some() { g.se("FocusGlass"); } hot = now }
@@ -505,7 +572,7 @@ async fn play_card(g: &mut G, t: &mut Turn, i: usize) -> bool {
         }
         2 => { t.twice = true; t.half = [0.0, 0.1, 0.25, 0.5][lv] }
         3 => { let n = if lv == 3 { 10 } else { 8 }; g.s.alcohol = (g.s.alcohol - n).max(0); g.s.drop += [3, 2, 1, 1][lv]; g.s.cool += 1; show_scores(g, 0.6); g.se("StatUp"); drunk(g) }
-        4 => { let m = [2, 3, 4, 5][lv]; if let Some(a) = &mut g.glasses[k].alcohol { *a = (*a * m).clamp(-99, 99) } g.screen_flip = Some(("PF_KNACKEFFECT_THUNDER_A".into(), 0.0, 90.0, false)); t.blessed = true }
+        4 => { let m = [2, 3, 4, 5][lv]; if let Some(a) = &mut g.glasses[k].alcohol { *a = (*a * m).clamp(-99, 99) } g.glasses[k].open = true; g.screen_flip = Some(("PF_KNACKEFFECT_THUNDER_A".into(), 0.0, 90.0, false)); t.blessed = true }
         5 => { t.bell = chance([0.5, 0.7, 0.9, 1.0][lv]); if t.bell { g.screen_flip = Some(("PF_KNACKEFFECT_CONFUSE_A".into(), 0.0, 70.0, false)) } }
         6 => {
             g.screen_flip = Some(("PF_KNACKEFFECT_HAMMER_A".into(), 0.0, 100.0, false)); g.shake = (0.4, 2.5);
@@ -513,7 +580,7 @@ async fn play_card(g: &mut G, t: &mut Turn, i: usize) -> bool {
             let n = [0, chance(0.5) as i32, 1, 2][lv]; for _ in 0..n { t.queued.push((1, 0)) }
         }
         7 => t.queued.push((101 + lv as i32, 107)),
-        8 => { let front = coin(g, lv).await; let d = if front { 30 } else { 40 }; let v = (g.drink_alcohol(d) * factor(g)).clamp(-99, 99); let x = &mut g.glasses[k]; x.drink = d; x.alcohol = Some(v); x.open = true; g.screen_flip = Some(("PF_KNACKEFFECT_SMOKE_A".into(), 0.0, 60.0, false)); }
+        8 => { let front = coin(g, lv).await; let d = if front { 30 } else { 40 }; /* the multiplying rules only apply to glasses put on the table */ let v = g.drink_alcohol(d).clamp(-99, 99); let x = &mut g.glasses[k]; x.drink = d; x.alcohol = Some(v); x.open = true; g.screen_flip = Some(("PF_KNACKEFFECT_SMOKE_A".into(), 0.0, 60.0, false)); }
         9 => { t.kiss = true; t.empty_next = Some(lv as i32) }
         10 => { let n = g.s.hand.len(); for j in 0..n { if g.s.hand[j].0 < 100 { let c = draw_any(g); g.s.hand[j] = (c, 0) } } if chance([0.0, 0.25, 0.5, 1.0][lv]) { g.s.hand.push((1, 0)) } g.se("KnackCardServe"); }
         _ => {}
@@ -549,13 +616,9 @@ pub async fn coin(g: &mut G, lv: usize) -> bool {
 
 // ---- glasses and toast ----
 async fn glasses_phase(g: &mut G, t: &mut Turn) {
-    g.event_flags.remove("cutBottle");
     let live = |g: &G, t: &Turn| -> Vec<usize> { (0..g.glasses.len()).filter(|i| g.glasses[*i].gone == 0.0 && !t.mine.contains(i) && !t.hers.contains(i)).collect() };
-    if t.skip {
-        let v = live(g, t);
-        if !v.is_empty() { let k = v[rand::gen_range(0, v.len())]; t.mine.push(k); g.se("SelectGlass"); take(g, k, 1) }
-        g.wait(0.5).await;
-    } else {
+    // after a broken glass only the hostess drinks
+    if t.skip { g.wait(0.5).await } else {
         g.event_flags.remove("glass");
         let r = g.run("CS_Battle_Glass_Wait_Select").await; if over(g) { return }
         t.mine.push((r - 1).clamp(0, g.glasses.len() as i32 - 1) as usize);
@@ -603,23 +666,30 @@ async fn cheers(g: &mut G, t: &mut Turn) -> bool {
     g.run("CS_Battle_Judge_Start").await;
     g.hud = false; g.coin_ui = false;
     let sides = if t.mine.len() > 1 { 2 } else { 0 };
-    g.hands = Hands { anim: "T2DArray_Player_Cheer".into(), from: 0.0, max: 24, stay: true, on: true, sides };
+    // the hands start with the film, not while it is still being opened
     let l = g.play_fam(&format!("{ANIM}{}", if fin { "FinalCheers" } else { "Cheers" }), None);
+    g.fam_on().await;
+    g.hands = Hands { anim: "T2DArray_Player_Cheer".into(), from: 0.0, max: 24, stay: true, on: !t.mine.is_empty(), sides };
     g.side("CS_Battle_Cheers");
-    g.wait(0.22).await; g.se("CheersReaction");
-    g.wait((l - 0.22).clamp(0.6, 2.4)).await;
-    if over(g) { return true }
-    g.hands = Hands { anim: "T2DArray_Player_Drink".into(), from: 0.0, max: 35, stay: false, on: true, sides };
     let hot = hv.iter().any(|v| *v >= 4);
-    let l = g.play_fam(&format!("{ANIM}{}", if fin { "FinalDrink" } else if hot { "Drink.Strong" } else { "Drink.Weak" }), None);
-    g.se("Drinking");
-    if t.mine.len() > 1 { g.wait(0.3).await; g.se("Drinking"); }
+    let drink = g.open_fam(&format!("{ANIM}{}", if fin { "FinalDrink" } else if hot { "Drink.Strong" } else { "Drink.Weak" }));
+    g.wait(0.22).await; g.se("CheersReaction");
+    // both animations end, then a pause of half a second and ten frames
+    g.wait(l.max(1.0) - 0.22 + 0.5 + 10.0 / 24.0).await;
+    if over(g) { return true }
+    let l = g.play_fam(&drink, None);
+    g.fam_on().await;
+    g.hands = Hands { anim: "T2DArray_Player_Drink".into(), from: 0.0, max: 35, stay: false, on: !t.mine.is_empty(), sides };
     g.nega = (0.0, if mine < 5 || !g.m.effects { 0.0 } else if !t.kiss && g.s.alcohol + mine >= my_max(g).min(99) { 1.0 } else { 0.3 });
-    g.wait((l - if t.mine.len() > 1 { 0.3 } else { 0.0 }).clamp(1.0, 5.0)).await;
+    let result = g.open_fam(&format!("{ANIM}{}", if fin { "FinalResult" } else if hot { "Result.Strong" } else { "Result.Weak" }));
+    g.wait(0.22).await; g.se("Drinking");
+    let mut spent = 0.22;
+    if t.mine.len() > 1 { g.wait(0.3).await; g.se("Drinking"); spent += 0.3 }
+    g.wait((l - spent).clamp(1.0, 5.0)).await;
     if over(g) { return true }
     // score count
     g.coin_ui = true;
-    let l = g.play_fam(&format!("{ANIM}{}", if fin { "FinalResult" } else if hot { "Result.Strong" } else { "Result.Weak" }), None);
+    let l = g.play_fam(&result, None);
     g.sit(Seat::Board, 0.5); g.board_turn.go(1.0, 0.5);
     let mut w = Tree::new("WB_MainGame_DrinkResult");
     let set = |g: &G, w: &mut Tree, who: &str, v: &[i32], d: &[usize], n: &[&str]| { for (k, x) in v.iter().enumerate().take(2) { let im = w.n(&format!("Image_Drink_{who}_{}", n[k])); im.image(g.drink(*d.get(k).unwrap_or(&10))["Icon"].as_str().unwrap_or("")); im.s.va = 'F'; im.show(true); let q = format!("Number{who}{}", n[k]); w.n(&q).show(true); digits(w, &q, *x); } };
@@ -769,47 +839,57 @@ fn offer(g: &G, not: &[i32]) -> Option<(Vec<i32>, i32)> {
     one(g, not).map(|x| (vec![x.0], x.1))
 }
 pub fn rule_text(g: &G, id: i32) -> (String, String) { let a = g.asset(&format!("DA_FamSkillItem_{id:04}")); (ui::tr(a["ItemName"].as_str().unwrap_or("")), ui::tr(a["SkillDataMap"][0][1]["RankDataMap"][0][1]["SkillDescriptionMain"].as_str().unwrap_or(""))) }
-/// Writes a rule into the shared dialogue window.
-pub fn rule_window(g: &G, w: &mut Tree, at: &str, ids: &[i32]) {
-    let q = |s: &str| format!("{at}/{s}");
-    let t: Vec<(String, String)> = ids.iter().map(|i| rule_text(g, *i)).collect();
-    w.text(&q("Text_Type"), &ui::tr("#SYS_05BTN_ING_060"));
-    w.text(&q("Text_Heading"), &t.iter().map(|x| x.0.clone()).collect::<Vec<_>>().join(" + "));
-    w.text(&q("00_Text_Main"), &t.iter().map(|x| x.1.clone()).collect::<Vec<_>>().join("\n"));
-    if ids.len() > 1 { w.n(&q("SizeBox_0")).p["HeightOverride"] = 150.0.into(); w.n(&q("DialogueBox")).s.va = 'F'; }
-    w.n(&q("Image_Line")).show(false); w.n(&q("WidgetSwitcher_Bottom")).show(false); w.n(&q("HelpButton_FamKnack")).show(false); w.n(&q("HelpButton_DrunkKnack")).show(false);
+/// Fills the rule window of `w`.
+pub fn rule_text_in(g: &G, w: &mut Tree, id: i32) {
+    let (name, what) = rule_text(g, id);
+    w.text("Dialogue/Text_Type", &ui::tr("#SYS_05BTN_ING_060")); w.text("Dialogue/Text_Heading", &name); w.text("Dialogue/00_Text_Main", &what);
+    for n in ["Image_Line", "WidgetSwitcher_Bottom", "HelpButton_FamKnack", "HelpButton_DrunkKnack"] { w.n(&format!("Dialogue/{n}")).show(false) }
+}
+/// One window per rule; with two rules, the first one stands above the other.
+fn rule_windows(g: &G, ids: &[i32]) -> Vec<Tree> {
+    ids.iter().take(2).enumerate().map(|(k, id)| {
+        let mut w = Tree::new("WB_MainGame_SuggestFamRule");
+        rule_text_in(g, &mut w, *id);
+        if k == 0 && ids.len() > 1 { w.n("Dialogue").rt[1] = -244.0 }
+        w
+    }).collect()
 }
 async fn rule_phase(g: &mut G) {
     if g.s.gauge < 3 { return }
     g.s.gauge -= 3;
     let Some((mut ids, mut cost)) = offer(g, &[]) else { return };
-    g.play_fam(&format!("{ANIM}Suggest"), None);
-    menus::help_once(g, "HELP_040").await;
     let first = g.m.see("rule_first");
     let mut round = 0;
+    let mut hands: Option<Choice> = None;
     loop {
+        g.play_fam(&format!("{ANIM}Suggest"), None);
+        if round == 0 { menus::help_once(g, "HELP_040").await }
         if let Value::Array(_) = g.script("CS_Battle_FamRule_Suggest") {
             let mut v = crate::vm::Vm::new(&g.script("CS_Battle_FamRule_Suggest"));
             v.args.insert("IsFirst".into(), (first && round == 0) as i64); v.args.insert("FamSkillID".into(), ids[0] as i64); v.args.insert("PartnerFamSkillID".into(), *ids.get(1).unwrap_or(&0) as i64);
             g.fam_side = Some(v);
         }
-        g.wait(0.4).await; if over(g) { return }
-        let mut w = Tree::new("WB_MainGame_SuggestFamRule");
-        rule_window(g, &mut w, "Dialogue", &ids);
-        let can = g.s.coins >= cost;
-        let (l, r) = (ui::tr("#SYS_05BTN_ING_050"), ui::tr("#SYS_05BTN_ING_051"));
-        let yes = hands_choice(g, &l, Some(cost), &r, None, can, true, &mut |_, d| w.draw(d, Pointer::default())).await;
+        stay(g, &mut hands, 0.2).await; if over(g) { return }
+        let mut w = rule_windows(g, &ids);
+        let ok = g.s.coins >= cost;
+        if hands.is_none() {
+            let mut t = 0.0;
+            while t < 0.2 { g.paint(&mut |_, d| for w in &mut w { w.draw(d, Pointer::default()) }).await; t += g.dt; if over(g) { return } }
+        }
+        let c = hands.get_or_insert_with(|| Choice { quick: true, mute: true, ..Choice::new(&ui::tr("#SYS_05BTN_ING_050"), Some(cost), &ui::tr("#SYS_05BTN_ING_051"), None, ok, true) });
+        c.price(cost, ok);
+        let yes = c.pick(g, &mut |_, d| for w in &mut w { w.draw(d, Pointer::default()) }).await;
         if over(g) { return }
         if yes { break }
         g.coins(-cost); g.se("LoseCoins");
         if let Some(n) = offer(g, &ids) { ids = n.0; cost = n.1 }
         round += 1;
     }
-    let cat = |g: &G, i: i32| g.asset(&format!("DA_FamSkillItem_{i:04}"))["CutInCategory"].as_str().unwrap_or("Bottle").to_string();
+    // a rule without category has the film as picture, the others have their own
+    let cat = |g: &G, i: i32| g.asset(&format!("DA_FamSkillItem_{i:04}"))["CutInCategory"].as_str().unwrap_or("").to_string();
     let mut c: Vec<String> = ids.iter().map(|i| cat(g, *i)).collect();
     c.sort_by_key(|x| match x.as_str() { "Bottle" => 0, "Rule" => 1, _ => 2 });
     let c = c.concat();
-    for k in ["Bottle", "Rule", "Card"] { g.event_flags.remove(&format!("cut{k}")); }
     g.event_flags.retain(|f| !f.starts_with("cut")); g.event_flags.insert(format!("cut{c}"));
     g.play_fam(&format!("{ANIM}Suggest.Yes"), None);
     g.run("CS_Battle_FamRule_CutIn").await;

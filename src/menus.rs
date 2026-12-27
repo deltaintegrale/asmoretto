@@ -22,8 +22,10 @@ fn off() -> Pointer { Pointer { pos: vec2(-9e3, -9e3), ..Default::default() } }
 pub fn skip_hit(g: &mut G) -> bool { g.skip || g.skip_tree.clicked("SkipButton") || g.hud_tree.clicked("GameMenuOpenButton") }
 /// Opens the menu when its button or the back key was pressed.
 pub async fn poll(g: &mut G) -> bool {
-    if (g.hud || g.coin_ui) && g.input.p.released && g.hud_tree.clicked("HelpButton") { g.ask = Some(if g.hud_tree.clicked("WB_Coin") { "HELP_030" } else { "HELP_000" }.into()) }
-    if let Some(k) = g.ask.take() { help(g, &k).await; return true }
+    if (g.hud || g.coin_ui) && g.hud_tree.clicked("HelpButton") { g.ask = Some(if g.hud_tree.clicked("WB_Coin") { "HELP_030" } else { "HELP_000" }.into()) }
+    // each active rule has its own help button
+    if g.hud { for (k, n) in ["WB_Guide_Button", "HelpButton_ActiveFamKnack2"].iter().enumerate() { if g.hud_tree.clicked(n) { g.ask = g.s.rules.get(k).map(|r| format!("rule{r}")) } } }
+    if let Some(k) = g.ask.take() { g.hud_tree.click.clear(); help(g, &k).await; return true }
     if !(g.hud || g.control) || !(g.hud_tree.clicked("GameMenuOpenButton") || g.input.back) { return false }
     g.input.back = false;
     game_menu(g).await;
@@ -70,6 +72,13 @@ async fn help(g: &mut G, k: &str) {
     if let Some(id) = k.strip_prefix("card").and_then(|s| s.parse::<i32>().ok()) {
         let mut w = Tree::new("WB_SoulKnackHelpDialog");
         w.n("RankPanelBox").ch = ranks(g, id);
+        g.se("OpenInfoPanel");
+        until(g, &mut w, &["OkButton"], true).await;
+        return
+    }
+    if let Some(id) = k.strip_prefix("rule").and_then(|s| s.parse::<i32>().ok()) {
+        let mut w = Tree::new("WB_MainGame_FamKnackHelpDialog");
+        duel::rule_text_in(g, &mut w, id);
         g.se("OpenInfoPanel");
         until(g, &mut w, &["OkButton"], true).await;
         return
@@ -732,6 +741,7 @@ pub async fn title(g: &mut G) {
             let hard = match difficulty(g, &old).await { Some(h) => h, None => continue };
             let mut s = Save::fresh(hard, dare);
             if old.on { s.plevel = old.plevel; s.xp = old.xp; s.xp_was = old.xp; if !dare { s.coins = old.coins.max(100) } }
+            Save::forget();
             g.s = s;
             g.s.lp = duel::row(g, "LP");
             if dare { g.m.see("challenge"); }
@@ -746,7 +756,8 @@ pub async fn title(g: &mut G) {
         }
         if w.clicked("Button_Continue") && old.on {
             g.se("ClickButton");
-            g.s = old.clone();
+            g.s = old.clone().resume();
+            if g.s.lp <= 0 { g.s.lp = duel::row(g, "LP") }
             g.event_flags.clear();
             g.side("CS_Title_Continue");
             door(g).await;
@@ -757,7 +768,7 @@ pub async fn title(g: &mut G) {
         }
         if w.clicked("Button_Setting") { g.se("ClickButton"); settings(g).await; st = 0.3 }
         if w.clicked("Button_Credits") { g.se("ClickButton"); credits(g).await; st = 0.3 }
-        if w.clicked("Button_DeleteSaveGame") && old.on { if confirm(g, "#SYS_05BTN_TTL_071").await { crate::fs::write_save("run.json", &Value::Null); old = Save::default() } st = 0.3 }
+        if w.clicked("Button_DeleteSaveGame") && old.on { if confirm(g, "#SYS_05BTN_TTL_071").await { crate::fs::write_save("run.json", &Value::Null); Save::forget(); old = Save::default() } st = 0.3 }
         if w.clicked("Button_Exit") || g.input.back { g.input.back = false; if confirm(g, "#SYS_05BTN_TTL_090").await { leave(g, "CS_Title_Exit").await } st = 0.3 }
     }
 }
@@ -951,7 +962,7 @@ pub async fn block(g: &mut G, vm: &mut Vm, c: &Value) -> i32 {
             let cat = g.event_flags.iter().find_map(|f| f.strip_prefix("cut").map(|s| s.to_string())).unwrap_or("Rule".into());
             let n = g.asset(s(c, "Table"))["Flipbooks"].as_array().into_iter().flatten().find(|q| q[0] == cat.as_str()).and_then(|q| q[1].as_str()).unwrap_or("PF_FAM_KNACK_TYPE-RULE").to_string();
             let (a, b) = g.room.flip_len(&n);
-            g.screen_flip = Some((n, 0.0, 100.0, false));
+            g.screen_flip = Some((n, 0.0, -100.0, false));
             g.wait((a as f32 / b.max(1.0)).min(5.0)).await;
             g.screen_flip = None;
         }

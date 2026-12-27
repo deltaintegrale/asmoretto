@@ -53,7 +53,7 @@ impl Vm {
             "FamRetreatOnWin" => duel::retreats(g),
             "HasEscapeSpecialSoul" => ["Ice01", "Ice02", "Ice03"].iter().any(|n| st.souls.iter().any(|s| s.contains(n))),
             "LevelAdvanced" => st.advanced,
-            "FamKnackCutIn" => g.event_flags.contains(&format!("cut{}", s(c, "Value"))) || s(c, "Value").is_empty() && g.event_flags.contains("cutBottle"),
+            "FamKnackCutIn" => g.event_flags.contains(&format!("cut{}", s(c, "Value"))),
             "ChallengeBGMLevel" => cmp(st.bgm_level as f64, 1.0),
             "LoseSearch" => !g.win,
             "AdvanceConditionMetOnWin" => duel::advances(g),
