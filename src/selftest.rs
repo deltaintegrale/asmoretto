@@ -10,6 +10,8 @@ use serde_json::json;
 pub struct Notes {
     pub examined: i32, pub souls: i32, pub rounds: i32,
     walk: Option<Vec2>, next: f64, up: Option<Vec2>, played: i32, stop_turn: i32, calls: u32, aims: i32, pub mark: Option<Vec2>, pub trace: bool, last: String, goal: Option<usize>, since: f64, looks: u32, stuck: (Vec3, f64), pub limit: f64,
+    /// answers to give at the next choices, then the first one
+    pub picks: Vec<i32>,
 }
 const PREFER: [&str; 16] = ["OkButton", "YesButton", "DecideButton", "pick0", "pick1", "NavButtonRight", "Button_NewGame", "SkipButton", "BackButton", "NavButton", "OpenButton", "NextPageButton", "Button_Continue", "Button_Exit", "TitleButton", "NoButton"];
 const NEVER: [&str; 7] = ["GameMenuOpenButton", "HelpButton", "HandCheckButton", "Button_Guide", "StatusCheckButton", "WB_MainGame_StatusCheckButton", "WB_Guide_Button"];
@@ -29,13 +31,14 @@ pub fn drive(g: &mut G) {
     if g.can_skip && std::env::var("ASMO_WATCH").is_ok() { b.clear() }
     let ok = |n: &str| !NEVER.iter().any(|x| n.split('/').any(|p| p == *x || p.starts_with("HelpButton")));
     let mut at = None;
-    for p in PREFER { if let Some(x) = b.iter().rev().find(|x| ok(&x.0) && x.0.split('/').any(|q| q == p)) { at = Some((p.to_string(), x.1.center())); break } }
+    if let Some(n) = g.notes.picks.first().copied() { let n = format!("pick{n}"); if let Some(x) = b.iter().rev().find(|x| x.0.split('/').any(|q| q == n)) { at = Some(("pick".into(), x.1.center())); g.notes.picks.remove(0); } }
+    if at.is_none() { for p in PREFER { if let Some(x) = b.iter().rev().find(|x| ok(&x.0) && x.0.split('/').any(|q| q == p)) { at = Some((p.to_string(), x.1.center())); break } } }
     if std::env::var("BTN").is_ok() && g.notes.calls % 5 == 0 { for x in &b { println!("   btn {} {:?}", x.0, x.1) } }
     // sometimes play a card before going on
     let table = b.iter().any(|x| x.0.contains("BeforeStart_V2"));
     if table && at.is_none() { g.notes.played = g.notes.played.min(1) }
     if table && !g.s.hand.is_empty() && g.notes.played < 2 && !b.iter().any(|x| x.0.contains("OkButton")) { let n = g.s.hand.len(); let i = n - 1; g.notes.played += 1; at = Some(("card".into(), duel::card_spot(n, i, d).0)) }
-    if at.is_none() && !g.control { let c: Vec<usize> = (0..g.glasses.len()).filter(|i| g.glasses[*i].gone == 0.0).collect(); if !c.is_empty() && g.seated { let x = &g.glasses[c[g.notes.calls as usize % c.len()]]; if let Some(p) = g.cam.project(vec3(x.x, -132.0, 141.0), d.w / d.h) { at = Some(("glass".into(), vec2(p.x * d.w, p.y * d.h))) } } }
+    if at.is_none() && !g.control { let c: Vec<usize> = (0..g.glasses.len()).filter(|i| g.glasses[*i].gone == 0.0).collect(); if !c.is_empty() && g.seated { let x = &g.glasses[c[std::env::var("ASMO_GLASS").ok().and_then(|v| v.parse().ok()).unwrap_or(g.notes.calls as usize) % c.len()]]; if let Some(p) = g.cam.project(vec3(x.x, -132.0, 141.0), d.w / d.h) { at = Some(("glass".into(), vec2(p.x * d.w, p.y * d.h))) } } }
     if let Some(m) = g.notes.mark { at = Some(("mark".into(), m)) }
     // a card that needs a glass as target
     let aim = b.iter().any(|x| x.0.contains("KnackCancelButton")) && !g.glasses.is_empty() && g.notes.aims < 6;
@@ -59,7 +62,8 @@ fn steer(g: &mut G) -> bool {
         g.notes.looks += 1;
         let soul = v.iter().copied().find(|i| matches!(g.spot_list[*i].is, search::Is::Soul(_)) && g.notes.goal != Some(*i) && g.s.coins >= 50);
         let door = v.iter().copied().find(|i| g.spot_list[*i].id == if g.win { "Stool" } else { "DoorToBar" });
-        g.notes.goal = soul.filter(|_| g.notes.looks < 5).or(door).or(Some(v[g.notes.looks as usize % v.len()]));
+        let hare = v.iter().copied().find(|i| matches!(g.spot_list[*i].is, search::Is::Rabbit(_)) && std::env::var("ASMO_RABBIT").is_ok());
+        g.notes.goal = hare.or(soul).filter(|_| g.notes.looks < 5).or(door).or(Some(v[g.notes.looks as usize % v.len()]));
         g.notes.since = g.t;
         if g.notes.trace { let s = &g.spot_list[g.notes.goal.unwrap()]; println!("[{:7.1}] goes to {} at {:?} from {:?}", g.t, s.id, s.at, g.pos) }
     }

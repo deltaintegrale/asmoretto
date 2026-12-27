@@ -133,7 +133,7 @@ async fn play(o: Opt, test: bool) {
     search::preload(&g);
     if test { g.m.lang_set = true }
     if let Some(f) = &o.test { while g.room.load() < 1.0 { next_frame().await } selftest::run(&mut g, f).await; exit(0) }
-    if o.auto { g.auto = true; g.fast = o.fast; g.notes.trace = true; g.notes.limit = o.limit; }
+    if o.auto { g.auto = true; g.fast = o.fast; g.notes.trace = true; g.notes.picks = std::env::var("ASMO_PICKS").unwrap_or_default().split(',').filter_map(|x| x.parse().ok()).collect(); g.notes.limit = o.limit; }
     g.look.stats = o.stats; phone::WATCH.store(o.stats, std::sync::atomic::Ordering::Relaxed);
     g.every = o.every; g.fingers = o.fingers.chunks_exact(5).map(|c| (c[0] as u64, c[1] as u64, c[2] as u8, vec2(c[3], c[4]))).collect();
     if o.shot.is_some() { let n = o.frames; g.shot = Some((o.shot.clone().unwrap(), n)); }
