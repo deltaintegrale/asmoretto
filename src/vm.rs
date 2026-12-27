@@ -69,7 +69,7 @@ impl Vm {
             "CanResumeSearch" => st.stage == "search",
             "TripDeath" => g.event_flags.contains("trip"),
             "FamRoomMorningTalk" => st.morning,
-            "SoulEnduresRecall" => g.event_flags.contains("endures"),
+            "SoulEnduresRecall" => duel::ALL_KEYS.iter().all(|k| st.has(k)),
             "OneNightEnding" => st.one_night >= 3,
             "SeenFirstPlayHelp" => g.m.seen.iter().any(|x| x == "first"),
             _ => false,

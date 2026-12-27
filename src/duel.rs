@@ -9,6 +9,8 @@ use macroquad::prelude::*;
 use serde_json::Value;
 
 const BASE: [i32; 3] = [1, 2, 3];
+/// The keys that together open the way to the last level.
+pub const ALL_KEYS: [&str; 3] = ["KEY_SILVER", "KEY_GOLD", "KEY_AUREA_FRAGMENT"];
 const ANIM: &str = "Tavern.Anim.Fam.MainGame.";
 
 /// State that is reset every turn.
@@ -136,7 +138,7 @@ fn begin(g: &mut G) {
     let s = &mut g.s;
     s.mid = false; s.kiss = false; s.turn = 1; s.alcohol = s.head_start; s.fam_alcohol = s.head_start; s.head_start = 0; s.drop = 0; s.cool = 0; s.gauge = 0; s.rules.clear(); s.hand.clear(); s.max_bonus = 0; s.stage = "duel".into();
     g.s.fam_max = her_max(g);
-    for f in ["kiss", "final", "trip", "guide", "keys_hidden", "endures"] { g.event_flags.remove(f); }
+    for f in ["kiss", "final", "trip", "guide", "keys_hidden"] { g.event_flags.remove(f); }
     for _ in 0..first_hand(g) { let c = draw_base(g); g.s.hand.push((c, 0)) }
     show_scores(g, 0.0);
     drunk(g);
