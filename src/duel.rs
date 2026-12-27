@@ -830,6 +830,12 @@ fn allowed(g: &G, id: i32) -> bool {
     let sp = unlocked(g).len();
     match id { 5 => sp >= 1, 7 => sp >= 2, 6 => g.s.ever_keys.iter().any(|k| k == "KEY_AUREA_FRAGMENT") && (g.s.hard || g.s.fam_alcohol * 2 >= g.s.fam_max), _ => true }
 }
+/// How much likelier a pair with this rule is in Hard mode.
+fn hard_weight(g: &G, id: i32) -> f32 {
+    if !g.s.hard { return 1.0 }
+    let name = format!("DA_FamSkillItem_{id:04}");
+    g.asset("DA_MainGameRule")["HardModifiers"]["FamSkillComboWeightMultipliers"].as_array().into_iter().flatten().find(|m| m["SkillItem"] == *name).and_then(|m| m["Multiplier"].as_f64()).unwrap_or(1.0) as f32
+}
 fn offer(g: &G, not: &[i32]) -> Option<(Vec<i32>, i32)> {
     let l = g.asset(&format!("DA_GameLevel_0{}", g.s.level));
     let id = |v: &Value| v.as_str().and_then(|x| x.rsplit('_').next()).and_then(|x| x.parse::<i32>().ok()).unwrap_or(0);
@@ -838,7 +844,7 @@ fn offer(g: &G, not: &[i32]) -> Option<(Vec<i32>, i32)> {
     let combo = if g.s.level == 5 { match g.table_level() { 1 => 0.0, 2 => 0.4, 3 => 0.7, _ => 1.0 } } else { l["FamSkillComboBaseChance"].as_f64().unwrap_or(0.0) as f32 };
     if chance(combo) {
         if let Some(a) = l["FamSkillCombos"].as_array().filter(|a| !a.is_empty()) {
-            let q: Vec<f32> = a.iter().map(|x| { let (p, r) = (id(&x["SkillItem"]), id(&x["PartnerSkillItem"])); if x["bRandomPair"] == true { w(x) } else if allowed(g, p) && allowed(g, r) && !(not.contains(&p) && not.contains(&r)) { w(x) } else { 0.0 } }).collect();
+            let q: Vec<f32> = a.iter().map(|x| { let (p, r) = (id(&x["SkillItem"]), id(&x["PartnerSkillItem"])); if x["bRandomPair"] == true { w(x) } else if allowed(g, p) && allowed(g, r) && !(not.contains(&p) && not.contains(&r)) { w(x) * hard_weight(g, p) * hard_weight(g, r) } else { 0.0 } }).collect();
             if let Some(k) = pick(&q) { if a[k]["bRandomPair"] != true { return Some((vec![id(&a[k]["SkillItem"]), id(&a[k]["PartnerSkillItem"])], num(&a[k]["ChangeCost"]))) } }
         }
         if let (Some(x), Some(y)) = (one(g, not), None::<(i32, i32)>.or_else(|| { let x = one(g, not)?; Some(x) })) { let mut y = y; for _ in 0..12 { if y.0 != x.0 { break } y = one(g, not)? } if x.0 != y.0 { return Some((vec![x.0, y.0], (x.1 + y.1) * 7 / 10)) } }
