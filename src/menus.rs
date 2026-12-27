@@ -945,7 +945,8 @@ pub async fn block(g: &mut G, vm: &mut Vm, c: &Value) -> i32 {
         "ShowLevelUp" => { let b = g.black.v; g.black.go(1.0, 0.0); if g.s.xp != g.s.xp_was { levels(g, None).await; } g.black.go(b, 0.0) }
         "ShowGrowthScreen" => { let t = c["RetryText"].as_str().unwrap_or("#SYS_05BTN_END_010").to_string(); growth(g, &t, false).await }
         "ShowGrowthScreenLeftOnly" => growth(g, "#SYS_05BTN_END_010", true).await,
-        "WaitSelectGlass" => return duel::choose_glass(g, false, false).await.map(|i| i as i32 + 1).unwrap_or(1),
+        // the scripts get the drink in the chosen glass, the duel reads its place
+        "WaitSelectGlass" => { let i = duel::choose_glass(g, false, false).await.unwrap_or(0); g.picked = i; return g.glasses.get(i).map(|x| x.drink as i32).unwrap_or(1) }
         "PlaySkillMovie" => { let a: Vec<(String, i64)> = vm.args.iter().map(|(k, v)| (k.clone(), *v)).collect(); let a: Vec<(&str, i64)> = a.iter().map(|(k, v)| (k.as_str(), *v)).collect(); let (m, q) = (s(c, "Movie").to_string(), s(c, "Script").to_string()); skill_movie(g, &m, &q, &a).await }
         "PlayStaffRoll" => staff_roll(g, "DT_StaffRoll_Ending").await,
         "ShowDeathCall" => { g.se(s(c, "Sound")); g.death = Some((s(c, "Text").into(), 0.0)) }

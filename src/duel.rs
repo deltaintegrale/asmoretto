@@ -622,16 +622,17 @@ async fn glasses_phase(g: &mut G, t: &mut Turn) {
     // after a broken glass only the hostess drinks
     if t.skip { g.wait(0.5).await } else {
         g.event_flags.remove("glass");
-        let r = g.run("CS_Battle_Glass_Wait_Select").await; if over(g) { return }
-        t.mine.push((r - 1).clamp(0, g.glasses.len() as i32 - 1) as usize);
-        let k = t.mine[0]; take(g, k, 1);
+        g.run("CS_Battle_Glass_Wait_Select").await; if over(g) { return }
+        let k = g.picked.min(g.glasses.len() - 1);
+        t.mine.push(k);
+        take(g, k, 1);
         let two = t.twice && live(g, t).len() > 0;
         g.hands = Hands { anim: "T2DArray_Player_WaitCheer".into(), from: 0.0, max: 1, stay: true, on: true, sides: if two { 1 } else { 0 } };
         g.run("CS_Battle_Glass_Selected").await; if over(g) { return }
         if two {
             // the left hand holds the first glass; move the camera close again for the second one
             g.wait(0.35).await;
-            loop { let r = g.run("CS_Battle_Glass_Wait_Select").await; if over(g) { return } let k = (r - 1).clamp(0, g.glasses.len() as i32 - 1) as usize; if !t.mine.contains(&k) { t.mine.push(k); take(g, k, 1); break } g.se("KnackCardError"); }
+            loop { g.run("CS_Battle_Glass_Wait_Select").await; if over(g) { return } let k = g.picked.min(g.glasses.len() - 1); if !t.mine.contains(&k) { t.mine.push(k); take(g, k, 1); break } g.se("KnackCardError"); }
             g.hands = Hands { anim: "T2DArray_Player_WaitCheer".into(), from: 0.0, max: 1, stay: true, on: true, sides: 2 };
             g.run("CS_Battle_Glass_Selected").await;
         }
