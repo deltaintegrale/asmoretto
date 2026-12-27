@@ -721,7 +721,8 @@ async fn cheers(g: &mut G, t: &mut Turn) -> bool {
     if t.kiss { g.event_flags.insert("kiss".into()); } else {
         g.s.alcohol = (g.s.alcohol + mine).max(0);
         g.s.xp += mine.max(0); g.s.drunk_total += mine.max(0);
-        if rule(g, 17) && mv.iter().max().unwrap_or(&0) <= hv.iter().max().unwrap_or(&0) { g.s.drop += 10 }
+        // without a glass there is nothing to compare: the limit stays
+        if rule(g, 17) && !mv.is_empty() && mv.iter().max().unwrap_or(&0) <= hv.iter().max().unwrap_or(&0) { g.s.drop += 10 }
         show_scores(g, dur(mine)); g.count_notes(mine, dur(mine));
     }
     drunk(g);
