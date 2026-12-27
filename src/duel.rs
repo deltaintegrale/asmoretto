@@ -825,7 +825,11 @@ async fn discard(g: &mut G) {
 }
 
 // ---- the hostess's rules ----
-fn allowed(g: &G, id: i32) -> bool { let sp = unlocked(g).len(); match id { 5 => sp >= 1, 7 => sp >= 2, 6 => g.s.ever_keys.iter().any(|k| k == "KEY_AUREA_FRAGMENT") && (g.s.hard || g.s.fam_alcohol * 2 >= g.s.fam_max), 10 => false, _ => true } }
+fn allowed(g: &G, id: i32) -> bool {
+    if g.asset(&format!("DA_FamSkillItem_{id:04}"))["bIsEnabled"] == false { return false }
+    let sp = unlocked(g).len();
+    match id { 5 => sp >= 1, 7 => sp >= 2, 6 => g.s.ever_keys.iter().any(|k| k == "KEY_AUREA_FRAGMENT") && (g.s.hard || g.s.fam_alcohol * 2 >= g.s.fam_max), _ => true }
+}
 fn offer(g: &G, not: &[i32]) -> Option<(Vec<i32>, i32)> {
     let l = g.asset(&format!("DA_GameLevel_0{}", g.s.level));
     let id = |v: &Value| v.as_str().and_then(|x| x.rsplit('_').next()).and_then(|x| x.parse::<i32>().ok()).unwrap_or(0);
