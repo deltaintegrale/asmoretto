@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.8.0
+
+New:
+
+- A discarded card burns before the other cards close the gap.
+- The last two glasses show their label.
+
+Fixed:
+
+- The last level could not be reached. It opens once all keys are found.
+- The choice of the last glass always led to the same ending. Both endings can be reached.
+- One waiting film was not found, which left the place of the other player empty.
+- Rules that are switched off in the data are no longer offered.
+- Hard mode: pairs of rules use their own weights.
+- After the card that breaks a glass, the rule that compares both drinks no longer lowers the limit.
+- Hidden rabbits and their notes follow the places, chances and conditions of the original.
+
 ## 1.7.0
 
 New:
