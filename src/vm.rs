@@ -218,9 +218,9 @@ impl Vm {
             "CountUpFamAlcoholMax" => { let m = g.s.fam_max as f32; g.score[1].go(m, 1.0); g.se(s(&c, "StepSound")); Act::Wait(1.0) }
             "ShowBoardPlayerAlcoholMaxPreview" => { g.se(s(&c, "StepSound")); Act::Go }
             "AddGlass" => { let id = f(&c, "DrinkID", 10.0) as usize; g.glasses.push(Glass { drink: id, x: 0.0, to: 0.0, label: String::new(), open: true, by: 0, t: 0.0, gone: 0.0, held: 0.0, id: g.glasses.len(), alcohol: None }); g.se("PutGlass"); Act::Go }
-            "SetGlassLabel" => { if let Some(x) = g.glasses.last_mut() { x.label = s(&c, "Text").into() } Act::Go }
+            "SetGlassLabel" => { let id = f(&c, "DrinkID", 0.0) as usize; if let Some(x) = g.glasses.iter_mut().find(|x| x.drink == id) { x.label = s(&c, "Text").into(); x.open = false } Act::Go }
             "RemoveAllGlasses" => { g.glasses.clear(); Act::Go }
-            "ArrangeGlassesSymmetric" => { let n = g.glasses.len() as f32; for (i, x) in g.glasses.iter_mut().enumerate() { x.to = (i as f32 - (n - 1.0) / 2.0) * 26.0 } Act::Go }
+            "ArrangeGlassesSymmetric" => { let n = g.glasses.len() as f32; for (i, x) in g.glasses.iter_mut().enumerate() { x.to = (i as f32 - (n - 1.0) / 2.0) * 52.0 } Act::Go }
             "BreakAllGlasses" => { for x in &mut g.glasses { x.gone = 0.01 } g.screen_flip = Some(("PF_KNACKEFFECT_HAMMER_A".into(), 0.0, 100.0, false)); g.shake = (0.4, 2.5); g.se("Knack_Hammer"); Act::Go }
             "ShowSelectGlassGuide" => { g.event_flags.insert("guide".into()); Act::Go }
             "HideSelectGlassGuide" => { g.event_flags.remove("guide"); Act::Go }

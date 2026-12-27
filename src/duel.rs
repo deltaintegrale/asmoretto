@@ -526,7 +526,7 @@ pub async fn choose_glass(g: &mut G, only_closed: bool, back: bool) -> Option<us
                 for (i, x) in g.glasses.iter().enumerate() { if x.gone > 0.0 || only_closed && x.open { continue } if let (Some(a), Some(z)) = (g.cam.project(vec3(x.x - 10.0, -140.0, 152.0), d.w / d.h), g.cam.project(vec3(x.x + 10.0, -140.0, 119.0), d.w / d.h)) { spots.push((i, Rect::new(a.x * d.w, a.y * d.h, (z.x - a.x) * d.w, (z.y - a.y) * d.h))) } }
                 gd.draw(Rect::new(d.w / 2.0 - 335.0, d.h - 190.0, 670.0, 90.0), Pointer::default());
                 if back { let p = g.input.p; bt.draw(Rect::new(d.w - 410.0, d.h - 230.0, 220.0, 60.0), p) }
-                else if !g.deck.is_empty() { let p = g.input.p; g.point_at(d, p, false); lk.draw(Rect::new(d.w - 360.0, 572.0, 440.0, 86.0), p) }
+                else if !g.deck.is_empty() && g.glasses.iter().all(|x| x.label.is_empty()) { let p = g.input.p; g.point_at(d, p, false); lk.draw(Rect::new(d.w - 360.0, 572.0, 440.0, 86.0), p) }
             }).await;
         }
         s += g.dt;

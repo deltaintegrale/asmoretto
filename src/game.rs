@@ -473,7 +473,8 @@ impl G {
             let text = if g.open { g.alcohol.map(|v| v.to_string()).unwrap_or("?".into()) } else if !g.label.is_empty() { g.label.clone() } else { "?".into() };
             let (x, gone) = (g.x, g.gone);
             self.room.extra.push(Extra { m: Mat4::from_translation(vec3(x, -140.0 + near, 131.0)) * Mat4::from_scale(vec3(0.025, 1.0, 0.025)), what: What::Flip(n.into(), fr), tint, order: 9.0 });
-            if gone < RAISED + 0.1 { self.stand_number(&text, vec3(x, -139.0 + near, 146.6), 10.2, hot || gone > 0.0, a) }
+            let words = !self.glasses[i].label.is_empty() && text.parse::<i32>().is_err();
+            if gone < RAISED + 0.1 && !words { self.stand_number(&text, vec3(x, -139.0 + near, 146.6), 10.2, hot || gone > 0.0, a) }
         }
         for (n, a) in &self.actors { let (tex, m, t, van) = a; let al = if *van > 0.0 { (1.0 - (t - van) * 2.6).clamp(0.0, 1.0) } else { 1.0 }; let _ = n; self.room.extra.push(Extra { m: *m, what: if tex.starts_with("PF_") { What::Flip(tex.clone(), self.room.frame_of(tex, *t, true)) } else { What::Tex(tex.clone()) }, tint: [1.0, 1.0, 1.0, al], order: 8.0 }) }
         let rt = self.rt.clone().unwrap();
@@ -847,6 +848,22 @@ void main(){ vec2 p = uv; float t = A.w;
         let w = gfx::width(&s, Face::Main, 30.0);
         gfx::text(&s, d.w - w - 74.0, 12.0, Face::Main, 30.0, col, Some((4.0, Color::new(0.0, 0.0, 0.0, 0.9))));
     }
+    /// The words above the glasses that stand for an answer.
+    fn draw_labels(&mut self, d: Rect) {
+        if self.black.v >= 1.0 { return }
+        for g in &self.glasses {
+            if g.label.is_empty() || g.gone > 0.0 || g.label.parse::<i32>().is_ok() { continue }
+            let at = |x: f32, z: f32| self.cam.project(vec3(x, -139.0, z), d.w / d.h).map(|p| vec2(p.x * d.w, p.y * d.h));
+            let (Some(c), Some(l), Some(r)) = (at(g.x, 146.6), at(g.x - 24.36, 146.6), at(g.x + 24.36, 146.6)) else { continue };
+            // the label is a sheet of 480 x 240 points, 50.4 cm wide, whose text shrinks to fit
+            let (s, k) = (ui::tr(&g.label), (r.x - l.x) / 464.0);
+            let full = 80.0 * 4.0 / 3.0 * k;
+            let px = full * (464.0 * k / gfx::width(&s, Face::Main, full).max(1.0)).min(1.0);
+            let a = (g.t * 5.0).min(1.0) * (1.0 - self.black.v);
+            let col = Color::new(1.0, 0.96, 0.86, a);
+            gfx::text(&s, c.x - gfx::width(&s, Face::Main, px) / 2.0, c.y - px * 0.6, Face::Main, px, col, Some((6.0 * k, Color::new(0.05, 0.02, 0.02, a))));
+        }
+    }
     fn draw_talk(&mut self, d: Rect) {
         let t = &self.talk;
         if t.fade <= 0.0 || t.lines.is_empty() { return }
@@ -965,6 +982,7 @@ void main(){ vec2 p = uv; float t = A.w;
         if self.noise > 0.0 { for i in 0..70 { let y = rand::gen_range(0.0, d.h); draw_rectangle(0.0, y, d.w, rand::gen_range(1.0, 9.0), Color::new(1.0, 1.0, 1.0, rand::gen_range(0.02, 0.16) * self.noise)); let _ = i; } }
         if self.white.v > 0.0 { let c = self.white_col; draw_rectangle(0.0, 0.0, d.w, d.h, Color::new(c.r, c.g, c.b, self.white.v)) }
         if self.death.is_some() { crate::menus::draw_death(self, d); let dt = self.dt; if let Some(x) = &mut self.death { x.1 += dt } }
+        self.draw_labels(d);
         self.draw_talk(d);
         self.skip_tree.click.clear();
         if (self.comic.on && self.comic.skip || self.can_skip) && !self.skip { self.skip_tree.text("LabelText", "#SYS_05BTN_EVT_000"); let p = self.input.p; self.skip_tree.draw(Rect::new(d.w - 274.0, d.h - 84.0, 220.0, 60.0), p); if self.skip_tree.clicked("SkipButton") { self.se("CancelSelected"); self.skip = true } }
