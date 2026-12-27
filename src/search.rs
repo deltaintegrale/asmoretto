@@ -12,7 +12,7 @@ use serde_json::Value;
 
 /// One interaction spot.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Is { Script(String), Soul(String), Rabbit(bool), Key }
+pub enum Is { Script(String), Soul(String), Rabbit(Option<String>), Key }
 #[derive(Clone, Debug)]
 pub struct Spot { pub id: String, pub actor: String, pub at: Vec3, pub text: String, pub is: Is, pub gone: f32, pub t0: f32 }
 
@@ -20,6 +20,21 @@ const WALK: f32 = 280.0;
 /// Distance between two footsteps: 118 per minute at normal speed.
 pub const STEP: f32 = WALK * 60.0 / 118.0;
 const RABBIT: &str = "~rabbit~";
+/// Where a plush rabbit sits and which note it brings: on a win or a loss, with these notes already found or not yet found.
+struct Hide { spots: &'static [&'static str], notes: &'static [&'static str], chance: f32, win: bool, after: Option<&'static str>, level: i32 }
+const HIDES: [Hide; 5] = [
+    Hide { spots: &["RabbitArmorStool"], notes: &["Memo000"], chance: 1.0, win: true, after: None, level: 0 },
+    Hide { spots: &["RabbitBarTable", "RabbitBox", "RabbitFamRoomSide", "RabbitUnderFamTable", "RabbitTreasureBox"], notes: &["Memo010", "Memo020", "Memo030", "Memo040", "Memo050", "Memo060", "Memo070", "Memo080", "Memo090", "Memo110"], chance: 0.5, win: true, after: Some("Memo000"), level: 0 },
+    Hide { spots: &["RabbitToilet"], notes: &["Memo100"], chance: 1.0, win: false, after: Some("Memo000"), level: 0 },
+    Hide { spots: &["RabbitBox"], notes: &["Memo120"], chance: 1.0, win: true, after: None, level: 3 },
+    Hide { spots: &["RabbitFamRoomChair"], notes: &["Memo140"], chance: 1.0, win: true, after: None, level: 0 },
+];
+/// Places and chance of a rabbit with coins only, once every note is found.
+const COIN_HIDES: [&str; 4] = ["RabbitBarTable", "RabbitFamRoomSide", "RabbitUnderFamTable", "RabbitTreasureBox"];
+const COIN_CHANCE: f32 = 0.5;
+/// The same in the 99 Showdowns, where no rabbit brings a note.
+const HELL_HIDES: [&str; 4] = ["RabbitBarTable", "RabbitBox", "RabbitUnderFamTable", "RabbitToilet"];
+const HELL_CHANCE: f32 = 0.3;
 const REACH: f32 = 190.0;
 /// Places where the drawn souls can hide. The special ones have their own places (`FixedSpotCandidates`).
 const HIDDEN: [&str; 4] = ["PaintingLeft", "PaintingRight", "Gramophone", "Armor"];
@@ -113,6 +128,33 @@ fn actor_list(g: &G) -> Vec<(String, String, Vec3, Value)> {
     } }
     v
 }
+/// Chooses the rabbits of a visit among the `free` places: (place, note).
+fn rabbits(g: &G, free: &[String]) -> Vec<(String, Option<String>)> {
+    let roll = |p: f32| rand::gen_range(0.0f32, 1.0) < p;
+    let any = |v: &[&str]| -> Option<String> { (!v.is_empty()).then(|| v[rand::gen_range(0, v.len())].to_string()) };
+    let has = |n: &str| g.m.tips.iter().any(|t| t == n);
+    let there = |n: &str| free.iter().any(|f| f == n);
+    let mut out: Vec<(String, Option<String>)> = vec![];
+    if g.s.level == 5 {
+        let v: Vec<&str> = HELL_HIDES.into_iter().filter(|n| there(n)).collect();
+        if roll(HELL_CHANCE) { if let Some(n) = any(&v) { out.push((n, None)) } }
+        return out;
+    }
+    let open = |h: &Hide| h.win == g.win && g.s.level >= h.level && h.after.is_none_or(has) && h.notes.iter().any(|n| !has(n));
+    // a rabbit with one possible place keeps it for itself
+    let kept: Vec<&str> = HIDES.iter().filter(|h| h.spots.len() == 1 && open(h)).map(|h| h.spots[0]).collect();
+    for h in HIDES.iter().filter(|h| open(h)) {
+        let spots: Vec<&str> = h.spots.iter().copied().filter(|n| there(n) && !out.iter().any(|o| o.0 == *n) && (h.spots.len() == 1 || !kept.contains(n))).collect();
+        let notes: Vec<&str> = h.notes.iter().copied().filter(|n| !has(n)).collect();
+        if spots.is_empty() || !roll(h.chance) { continue }
+        if let Some(n) = any(&spots) { out.push((n, any(&notes))) }
+    }
+    if g.win && HIDES.iter().all(|h| h.notes.iter().all(|n| has(n))) && roll(COIN_CHANCE) {
+        let v: Vec<&str> = COIN_HIDES.into_iter().filter(|n| there(n) && !out.iter().any(|o| o.0 == *n)).collect();
+        if let Some(n) = any(&v) { out.push((n, None)) }
+    }
+    out
+}
 /// Collects everything that can be examined during this visit.
 pub fn place(g: &mut G) {
     let mut list = vec![];
@@ -125,7 +167,7 @@ pub fn place(g: &mut G) {
         if class.contains("Rabbit") {
             if low == g.win { continue }
             if let Some(k) = p["RequiredKeyItemID"].as_str() { if !g.s.has(k) { continue } }
-            holes.push(Spot { id, actor, at, text, is: Is::Rabbit(false), gone: 0.0, t0: g.t as f32 });
+            holes.push(Spot { id, actor, at, text, is: Is::Rabbit(None), gone: 0.0, t0: g.t as f32 });
             continue;
         }
         if !class.contains("InteractObjectReward") || low == g.win { continue }
@@ -136,15 +178,15 @@ pub fn place(g: &mut G) {
             if *en && (on != "Win" || g.win) && (on != "Lose" || !g.win) { add(if id.starts_with("KeyItemSpot") || id.starts_with("SpecialPoint") { Is::Key } else { Is::Script(sc.clone()) }) }
         }
     }
-    // a plush rabbit is hidden after some matches; a loaded save finds it at the same place
-    let sits = if g.resumed { holes.iter().position(|h| g.s.found.contains(&format!("{RABBIT}{}", h.actor))) } else if holes.is_empty() || rand::gen_range(0.0f32, 1.0) >= 0.3 { None } else { Some(rand::gen_range(0, holes.len())) };
-    if let Some(k) = sits {
+    // a loaded save finds its rabbits at the same places
+    let sit: Vec<(String, Option<String>)> = if g.resumed { g.s.found.iter().filter_map(|f| f.strip_prefix(RABBIT)).map(|f| { let (n, m) = f.split_once('=').unwrap_or((f, "")); (n.to_string(), (!m.is_empty()).then(|| m.to_string())) }).collect() }
+        else { rabbits(g, &holes.iter().map(|h| h.id.clone()).collect::<Vec<_>>()) };
+    g.s.found.retain(|f| !f.starts_with(RABBIT));
+    for (n, m) in sit {
+        let Some(k) = holes.iter().position(|h| h.id == n || h.actor == n) else { continue };
         let mut r = holes.swap_remove(k);
-        g.s.found.retain(|f| !f.starts_with(RABBIT)); g.s.found.push(format!("{RABBIT}{}", r.actor));
-        let memo: Vec<String> = g.asset("DA_Tips")["Entries"].as_array().into_iter().flatten().filter_map(|e| e["ID"].as_str()).filter(|i| !i.starts_with("PaintingMemo") && !g.m.tips.iter().any(|t| t == i)).map(|s| s.to_string()).collect();
-        let has = !memo.is_empty() && g.s.level != 5 && rand::gen_range(0.0f32, 1.0) >= 0.5;
-        g.memo = has.then(|| memo[rand::gen_range(0, memo.len())].clone());
-        r.is = Is::Rabbit(has);
+        g.s.found.push(format!("{RABBIT}{}={}", r.id, m.as_deref().unwrap_or("")));
+        r.is = Is::Rabbit(m);
         list.push(r);
     }
     g.spot_list = list;
@@ -175,7 +217,7 @@ pub fn things(g: &mut G) -> Vec<Extra> {
         match &s.is {
             Is::Rabbit(_) => {
                 if s.gone > 0.0 { let n = "PF_RabbitSmoke_Temp"; let fr = g.room.frame_of(n, s.gone, false); if s.gone < 0.5 { v.push(Extra { m: face(s.at), what: What::Flip(n.into(), fr), tint: [1.0; 4], order: 7.0 }) } }
-                else { let hop = (t * 5.0).sin().max(0.0) * 1.5; let spr = g.room.sprite("S_Rabbit_Temp"); if let Some((tx, r, _)) = spr { let (w, h) = ((r[2] - r[0]).abs(), (r[1] - r[3]).abs()); v.push(Extra { m: face(s.at + vec3(0.0, 0.0, hop)) * Mat4::from_scale(vec3(w, 1.0, h)), what: What::Tex(tx), tint: [0.8, 0.8, 0.8, 1.0], order: 6.0 }) } }
+                else { let hop = (t * 5.0).sin().max(0.0) * 1.5; let spr = g.room.sprite("S_Rabbit_Temp"); if let Some((tx, r, _)) = spr { let (w, h) = ((r[2] - r[0]).abs(), (r[1] - r[3]).abs()); v.push(Extra { m: face(s.at + vec3(0.0, 0.0, hop)) * Mat4::from_scale(vec3(w, 1.0, h)), what: What::Tex(tx), tint: g.room.items.iter().find(|i| i.actor == s.actor && i.name == "RabbitSprite").map(|i| i.tint).unwrap_or([0.8, 0.8, 0.8, 1.0]), order: 6.0 }) } }
             }
             _ => {}
         }
@@ -350,9 +392,11 @@ async fn examine(g: &mut G, i: usize) {
         }
         Is::Key => { let k = match s.id.as_str() { "KeyItemSpot00" => "CS_Search_KeyItem_Silver", "KeyItemSpot01" => "CS_Search_KeyItem_Gold", _ => "CS_Search_KeyItem_AureaFragment" }; g.se("CheckButton"); g.run(k).await; }
         Is::Rabbit(memo) => {
-            if memo { g.event_flags.insert("rabbit_memo".into()); } else { g.event_flags.remove("rabbit_memo"); }
+            if memo.is_some() { g.event_flags.insert("rabbit_memo".into()); } else { g.event_flags.remove("rabbit_memo"); }
+            g.memo = memo;
             g.soul = s.id.clone();
-            g.s.found.retain(|f| !f.starts_with(RABBIT));
+            let mine = format!("{RABBIT}{}=", s.id);
+            g.s.found.retain(|f| !f.starts_with(&mine));
             g.run("CS_Search_Rabbit").await;
         }
         Is::Soul(n) => {
