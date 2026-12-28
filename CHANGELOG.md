@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.8.1
+
+Fixed:
+
+- The bottle under the pointer keeps its size and stays on the shelf.
+
 ## 1.8.0
 
 New:
