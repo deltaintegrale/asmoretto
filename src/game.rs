@@ -436,8 +436,8 @@ impl G {
                 let pic = self.drink(id)["Icon"].as_str().unwrap_or("").to_string();
                 let at = vec3(x, -140.0, 185.0 + z);
                 if id >= 50 && id != 120 { let k = 1.0 + 0.04 * (self.t as f32 * 2.2 + x).sin(); self.room.extra.push(Extra { m: Mat4::from_translation(at + vec3(0.0, -1.0, -4.0)) * Mat4::from_scale(vec3(60.0 * k, 1.0, 60.0 * k)), what: What::Tex("T_BOTTLE_Aura".into()), tint: [1.0, 1.0, 1.0, 0.75], order: 9.0 }) }
-                self.room.extra.push(Extra { m: Mat4::from_translation(at + vec3(0.0, if near { 1.5 } else { 0.0 }, 0.0)) * Mat4::from_scale(vec3(60.0 * big, 1.0, 60.0 * big)), what: What::Tex(pic), tint: [1.0; 4], order: 10.0 });
-                self.stand_number(&v.to_string(), vec3(x, if near { -137.0 } else { -139.0 }, 200.0 + z), 10.2 * big, near, 1.0);
+                self.room.extra.push(Extra { m: Mat4::from_translation(at) * Mat4::from_scale(vec3(60.0, 1.0, 60.0)), what: What::Tex(pic), tint: [1.0; 4], order: 10.0 });
+                self.stand_number(&v.to_string(), vec3(x, if near { -137.0 } else { -139.0 }, if near { 203.0 } else { 200.0 } + z), 10.2 * big, near, 1.0);
             }
         }
         if self.fam.as_ref().is_some_and(|f| f.borrow().ready()) || self.fam_flip.is_some() { self.fam_was = None }
